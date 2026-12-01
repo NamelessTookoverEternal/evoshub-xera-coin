@@ -39,6 +39,11 @@ DEFAULT_CONFIG = {
     "hold_minutes": 60,
     "require_kyc": True,          # legacy column, no longer used: see unverified_multiplier
     "unverified_multiplier": Decimal("1.75"),   # unverified users pay 1.75x the XERA (20 -> 35). 0 = KYC required
+    # Margin guard: the discount can never push the sale below what the bundle costs EVOS.
+    "paystack_fee_pct": Decimal("1.95"),        # Paystack's cut of what the customer pays
+    "min_profit_ghs": Decimal("0.30"),          # least EVOS keeps per discounted order
+    "no_cost_max_pct": Decimal("2"),            # discount cap for a bundle whose cost is not on file
+    "max_discount_ghs": Decimal("5"),           # hard ceiling in cedis on any one order's discount
 }
 
 
@@ -71,6 +76,9 @@ def load_config(sb) -> dict:
             cfg["max_pct"] = _dec(row.get("max_pct"), DEFAULT_CONFIG["max_pct"])
             cfg["hold_minutes"] = int(row.get("hold_minutes") or DEFAULT_CONFIG["hold_minutes"])
             cfg["require_kyc"] = bool(row.get("require_kyc", True))
+            for k in ("paystack_fee_pct", "min_profit_ghs", "no_cost_max_pct", "max_discount_ghs"):
+                if row.get(k) is not None:
+                    cfg[k] = _dec(row.get(k), DEFAULT_CONFIG[k])
             if row.get("unverified_multiplier") is not None:
                 cfg["unverified_multiplier"] = _dec(row.get("unverified_multiplier"),
                                                     DEFAULT_CONFIG["unverified_multiplier"])
@@ -80,13 +88,47 @@ def load_config(sb) -> dict:
     return cfg
 
 
-def compute(price: Any, cfg: dict) -> dict:
-    """Pure maths. price 5.00 at 4% / 100 XERA per GHS -> discount 0.20, 20 XERA, pay 4.80."""
+def margin_cap(sb, network: Any, bundle: Any, price: Any, cfg: dict) -> Optional[Decimal]:
+    """
+    The most discount this bundle can take without selling below cost. After the discount the customer pays
+    `final`; Paystack keeps fee% of it, so EVOS must still be left with cost + min_profit:
+        final * (1 - fee) >= cost + min_profit
+    The floor is the AGENT BASE PRICE in `base_prices.cost_price`: it is already kept up to date, it sits above what
+    DataMart charges EVOS, and it stops a discounted customer price from undercutting what agents pay. A bundle with
+    no base price on file is held to a small flat percentage instead.
+    """
+    price_d = _dec(price, Decimal("0")).quantize(CENT, ROUND_HALF_UP)
+    if price_d <= 0:
+        return Decimal("0.00")
+    cost = None
+    if sb is not None and network and bundle:
+        try:
+            res = sb.table("base_prices").select("cost_price").eq("network", str(network).upper()) \
+                .eq("bundle", str(bundle)).limit(1).execute()
+            row = (res.data or [None])[0]
+            if row and row.get("cost_price") is not None:
+                cost = _dec(row["cost_price"], Decimal("0"))
+        except Exception as exc:
+            logger.warning("XERA DISCOUNT: cost lookup failed (%s) - using the no-cost cap", exc)
+    if cost is None or cost <= 0:
+        return (price_d * cfg["no_cost_max_pct"] / Decimal("100")).quantize(CENT, ROUND_DOWN)
+    keep = Decimal("1") - cfg["paystack_fee_pct"] / Decimal("100")
+    min_final = ((cost + cfg["min_profit_ghs"]) / keep).quantize(CENT, ROUND_HALF_UP)
+    return max(Decimal("0.00"), (price_d - min_final).quantize(CENT, ROUND_DOWN))
+
+
+def compute(price: Any, cfg: dict, max_discount: Optional[Decimal] = None) -> dict:
+    """Pure maths. price 5.00 at 4% / 100 XERA per GHS -> discount 0.20, 20 XERA, pay 4.80.
+    `max_discount` (from margin_cap) is an absolute ceiling in GHS on top of the percentage caps."""
     price_d = _dec(price, Decimal("0")).quantize(CENT, ROUND_HALF_UP)
     pct = min(cfg["discount_pct"], cfg["max_pct"])
     discount = (price_d * pct / Decimal("100")).quantize(CENT, ROUND_HALF_UP)
     hard_cap = (price_d * cfg["max_pct"] / Decimal("100")).quantize(CENT, ROUND_DOWN)
     discount = min(discount, hard_cap)
+    if max_discount is not None:
+        discount = min(discount, max_discount)
+    if cfg.get("max_discount_ghs") is not None:
+        discount = min(discount, cfg["max_discount_ghs"])
     if price_d <= 0 or discount <= 0 or discount >= price_d:
         discount = Decimal("0.00")
     xera = (discount * cfg["xera_per_ghs"]).quantize(XERA_UNIT, ROUND_HALF_UP)
@@ -115,13 +157,14 @@ def _kyc_verified(sb, user_id: int) -> bool:
     return bool(row and row.get("status") == "VERIFIED")
 
 
-def quote(sb, user_id: Optional[int], price: Any, cfg: Optional[dict] = None) -> dict:
+def quote(sb, user_id: Optional[int], price: Any, cfg: Optional[dict] = None,
+          network: Any = None, bundle: Any = None) -> dict:
     """
     What the user would get. Never raises for 'not eligible': returns eligible=False plus a
     reason and message so the page can show the normal price with a short note.
     """
     cfg = cfg or load_config(sb)
-    calc = compute(price, cfg)
+    calc = compute(price, cfg, margin_cap(sb, network, bundle, price, cfg))
     out = {
         "enabled": bool(cfg["enabled"]),
         "eligible": False,

@@ -1623,7 +1623,7 @@ def xera_discount_quote(request: Request, network: str = Query(..., min_length=2
         price_res = supabase.table("prices").select("price").eq("network", network.upper()).eq("bundle", bundle).limit(1).execute()
         if not price_res.data:
             raise HTTPException(400, "Invalid bundle")
-        q = xera_discount.quote(supabase, user_id, float(price_res.data[0]["price"]), cfg)
+        q = xera_discount.quote(supabase, user_id, float(price_res.data[0]["price"]), cfg, network=network.upper(), bundle=bundle)
         return xera_discount.public_quote(q)
     except HTTPException:
         raise
@@ -3729,7 +3729,7 @@ def create_order(request: Request, data: CreateOrderRequest):
         if data.use_xera:
             if not data.user_id:
                 raise HTTPException(400, "Sign in to use your XERA discount.")
-            q = xera_discount.quote(supabase, data.user_id, price)
+            q = xera_discount.quote(supabase, data.user_id, price, network=data.network, bundle=data.bundle)
             if not q["eligible"]:
                 raise HTTPException(400, q["message"] or "The XERA discount is not available right now.")
             hold_ref = f"EVD-{uuid.uuid4().hex[:16].upper()}"
