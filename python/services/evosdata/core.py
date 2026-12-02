@@ -3596,16 +3596,33 @@ def get_user_orders(request: Request, user_id: int = Query(...), background: Bac
 
 @router.get("/orders/track")
 @limiter.limit("20/minute")
-def track_orders(request: Request, phone: str = Query(...), background: BackgroundTasks = None):
+def track_orders(request: Request, phone: Optional[str] = Query(None), ref: Optional[str] = Query(None),
+                 network: Optional[str] = Query(None), background: BackgroundTasks = None):
+    """Track by phone number OR by order reference (exact match), optionally narrowed to one network."""
     try:
-        cleaned = normalise_phone(phone)
+        ref_clean = re.sub(r"[^A-Za-z0-9_\-]", "", (ref or "").strip())[:80]
+        if not (phone or "").strip() and len(ref_clean) < 6:
+            raise HTTPException(400, "Enter a phone number or a full order reference")
+        net = re.sub(r"[^A-Za-z]", "", (network or "").strip())[:20]
         cols = "id, datamart_ref, user_id, network, bundle, price, phone_number, status, created_at, evosdata_ref, paystack_ref"
+
+        def _run(select_cols):
+            q = supabase.table("orders").select(select_cols)
+            if ref_clean:
+                # exact reference only (never a partial search), so references cannot be guessed by browsing
+                q = q.or_(f"evosdata_ref.eq.{ref_clean},paystack_ref.eq.{ref_clean},datamart_ref.eq.{ref_clean}")
+            else:
+                q = q.eq("phone_number", normalise_phone(phone))
+            if net:
+                q = q.ilike("network", net)
+            return q.order("created_at", desc=True).limit(20).execute()
+
         try:
-            orders = supabase.table("orders").select(cols + ", delivered_at") \
-                .eq("phone_number", cleaned).order("created_at", desc=True).limit(10).execute()
+            orders = _run(cols + ", delivered_at")
+        except HTTPException:
+            raise
         except Exception:      # delivered_at column not added yet (migration 20261115): still track normally
-            orders = supabase.table("orders").select(cols) \
-                .eq("phone_number", cleaned).order("created_at", desc=True).limit(10).execute()
+            orders = _run(cols)
         from services.evosdata import delivery_eta
         rows = delivery_eta.enrich(supabase, orders.data or [])
         if background is not None:

@@ -1,9 +1,16 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { withBase } from "../lib/basePath";
 
 import { smartFetch } from "../config";
 
 const SESSION_KEY = "evos_store_state";
+const NETS = [
+  { key: "", label: "All" },
+  { key: "MTN", label: "MTN", color: "#ffcc00" },
+  { key: "Telecel", label: "Telecel", color: "#e60000" },
+  { key: "AirtelTigo", label: "AirtelTigo", color: "#2563eb" },
+];
+const netColor = (n) => (NETS.find((x) => x.key && String(n || "").toLowerCase().startsWith(x.key.toLowerCase())) || {}).color || "#6b7280";
 
 const STATUS_CONFIG = {
   pending_payment: {
@@ -80,37 +87,63 @@ function getStoreSession() {
 
 export default function ETATrack({ setPage, backTo = "home" }) {
   const [phone, setPhone] = useState("");
+  const [mode, setMode] = useState("phone");   // "phone" | "ref"
+  const [net, setNet] = useState("");          // "" = all networks
   const [orders, setOrders] = useState([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
   const [searched, setSearched] = useState(false);
   const [chatOpen, setChatOpen] = useState(false);
 
+  // The Orders page can hand over a reference to track ("Track" button on an order card).
+  useEffect(() => {
+    try {
+      const pre = sessionStorage.getItem("evos_track_prefill");
+      if (pre) {
+        sessionStorage.removeItem("evos_track_prefill");
+        const j = JSON.parse(pre);
+        if (j?.ref) { setMode("ref"); setPhone(j.ref); setTimeout(() => search(j.ref, "ref"), 0); }
+      }
+    } catch { /* ignore */ }
+    // eslint-disable-next-line
+  }, []);
+
   // Read store session — used to build the correct back label and action
   const storeSession = getStoreSession();
   const hasStoreSession = !!storeSession?.agentId;
 
-  const search = async () => {
+  const search = async (valueArg, modeArg, netArg) => {
     setError("");
     setOrders([]);
     setSearched(false);
 
-    const cleaned = phone.trim();
-    if (!cleaned || cleaned.length < 9) {
+    const m = modeArg || mode;
+    const n = netArg !== undefined ? netArg : net;
+    const cleaned = String(valueArg !== undefined ? valueArg : phone).trim();
+    if (m === "phone" && cleaned.replace(/\D/g, "").length < 9) {
       setError("Enter a valid phone number");
+      return;
+    }
+    if (m === "ref" && cleaned.length < 6) {
+      setError("Enter the full order reference");
       return;
     }
 
     setLoading(true);
     try {
       const tok = (() => { try { return localStorage.getItem("userToken") || ""; } catch { return ""; } })();
-      const res = await smartFetch(`/orders/track?phone=${encodeURIComponent(cleaned)}`, tok ? { headers: { "X-User-Token": tok } } : {});
+      const qs = (m === "ref" ? `ref=${encodeURIComponent(cleaned)}` : `phone=${encodeURIComponent(cleaned)}`)
+        + (n ? `&network=${encodeURIComponent(n)}` : "");
+      const res = await smartFetch(`/orders/track?${qs}`, tok ? { headers: { "X-User-Token": tok } } : {});
       const data = await res.json();
 
-      if (data.orders && data.orders.length > 0) {
-        setOrders(data.orders);
+      if (!res.ok && data?.detail) {
+        setError(typeof data.detail === "string" ? data.detail : "Could not track this order.");
+      } else if (data.orders && data.orders.length > 0) {
+        // newest first
+        setOrders([...data.orders].sort((a, b) => new Date(b.created_at) - new Date(a.created_at)));
       } else {
-        setError("No orders found for this number.");
+        setError(m === "ref" ? "No order found with this reference." : `No orders found for this number${n ? ` on ${n}` : ""}.`);
       }
       setSearched(true);
     } catch (e) {
@@ -144,7 +177,7 @@ export default function ETATrack({ setPage, backTo = "home" }) {
   return (
     <div style={styles.wrap}>
       <h2 style={styles.title}>Track Your Order</h2>
-      <p style={styles.sub}>Enter the phone number used during purchase</p>
+      <p style={styles.sub}>Track by phone number or order reference, on any network</p>
 
       {/* BACK + NEED HELP */}
       <div style={styles.topActions}>
@@ -162,17 +195,33 @@ export default function ETATrack({ setPage, backTo = "home" }) {
       </div>
 
       {/* SEARCH */}
+      <div style={styles.modeRow}>
+        {[["phone", "📱 Phone number"], ["ref", "🔖 Reference"]].map(([k, t]) => (
+          <button key={k} type="button"
+            onClick={() => { setMode(k); setPhone(""); setError(""); setOrders([]); }}
+            style={{ ...styles.modeBtn, ...(mode === k ? styles.modeOn : null) }}>{t}</button>
+        ))}
+      </div>
+      <div style={styles.netRow}>
+        {NETS.map((n) => (
+          <button key={n.key || "all"} type="button"
+            onClick={() => { setNet(n.key); if (phone.trim()) search(undefined, undefined, n.key); }}
+            style={{ ...styles.netChip, ...(net === n.key ? { background: n.color || "#ffb020", color: n.key === "Telecel" || n.key === "AirtelTigo" ? "#fff" : "#000", borderColor: "transparent" } : null) }}>
+            {n.label}
+          </button>
+        ))}
+      </div>
       <div style={styles.searchBox}>
         <input
-          type="tel"
-          placeholder="e.g. 0244000000"
+          type={mode === "phone" ? "tel" : "text"}
+          placeholder={mode === "phone" ? "e.g. 0244000000" : "Paste your order reference"}
           value={phone}
           onChange={(e) => setPhone(e.target.value)}
           onKeyDown={(e) => e.key === "Enter" && search()}
           style={styles.input}
         />
         <button
-          onClick={search}
+          onClick={() => search()}
           disabled={loading}
           style={{ ...styles.searchBtn, opacity: loading ? 0.6 : 1 }}
         >
@@ -184,12 +233,13 @@ export default function ETATrack({ setPage, backTo = "home" }) {
       {error && <div style={styles.errorBox}>{error}</div>}
 
       {/* RESULTS */}
+      <div style={styles.results}>
       {orders.map((order, i) => {
         const status = order.status || "processing";
         const cfg = STATUS_CONFIG[status] || STATUS_CONFIG.processing;
 
         return (
-          <div key={i} style={styles.card}>
+          <div key={i} style={{ ...styles.card, borderTop: `4px solid ${netColor(order.network)}` }}>
 
             {/* STATUS BADGE */}
             <div style={{
@@ -255,6 +305,7 @@ export default function ETATrack({ setPage, backTo = "home" }) {
           </div>
         );
       })}
+      </div>
 
       {/* FLOATING WHATSAPP SUPPORT */}
       <div style={styles.floatWrap}>
@@ -290,8 +341,14 @@ export default function ETATrack({ setPage, backTo = "home" }) {
 }
 
 const styles = {
+  results: { display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(290px, 1fr))", gap: 14 },
+  modeRow: { display: "flex", gap: 8, marginBottom: 10 },
+  modeBtn: { flex: 1, padding: "10px 8px", borderRadius: 12, border: "1px solid rgba(255,255,255,0.14)", background: "transparent", color: "#b3bece", fontWeight: 700, fontSize: 13, cursor: "pointer" },
+  modeOn: { background: "rgba(255,176,32,0.14)", borderColor: "#ffb020", color: "#ffb020" },
+  netRow: { display: "flex", gap: 6, marginBottom: 10, flexWrap: "wrap" },
+  netChip: { padding: "7px 14px", borderRadius: 99, border: "1px solid rgba(255,255,255,0.16)", background: "transparent", color: "#e5e7eb", fontWeight: 700, fontSize: 12, cursor: "pointer" },
   wrap: {
-    maxWidth: 480,
+    maxWidth: 760,
     margin: "0 auto",
     padding: "24px 18px 80px",
     color: "#e5e7eb",

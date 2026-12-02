@@ -1,7 +1,14 @@
 import { useEffect, useState } from "react";
 import { getOrders } from "../api";
 
-export default function Orders({ user } = {}) {
+const NETS = ["MTN", "Telecel", "AirtelTigo"];
+const NET_COLOR = { mtn: "#ffcc00", telecel: "#e60000", airteltigo: "#2563eb" };
+const netColor = (n) => NET_COLOR[String(n || "").toLowerCase().replace(/[^a-z]/g, "")] || "#6b7280";
+
+export default function Orders({ user, setPage } = {}) {
+  const [q, setQ] = useState("");        // number or reference
+  const [net, setNet] = useState("");    // "" = all
+  const [st, setSt] = useState("");      // "" = all, or a status
   const [orders, setOrders] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
@@ -100,10 +107,35 @@ export default function Orders({ user } = {}) {
         <p style={styles.info}>No orders yet.</p>
       )}
 
-      {/* ORDERS */}
+      {/* FILTERS */}
+      {userId && orders.length > 0 && (
+        <div style={styles.filters}>
+          <input style={styles.search} placeholder="Search by number or reference" value={q} onChange={(e) => setQ(e.target.value)} />
+          <div style={styles.chips}>
+            {["", ...NETS].map((n) => (
+              <button key={n || "all"} type="button" onClick={() => setNet(n)}
+                style={{ ...styles.chip, ...(net === n ? { background: n ? netColor(n) : "#ffb020", color: n === "MTN" || !n ? "#000" : "#fff", borderColor: "transparent" } : null) }}>
+                {n || "All"}
+              </button>
+            ))}
+            {[["", "Any status"], ["successful", "Delivered"], ["processing", "Processing"], ["failed", "Failed"]].map(([k, t]) => (
+              <button key={k || "any"} type="button" onClick={() => setSt(k)}
+                style={{ ...styles.chip, ...(st === k ? { background: "rgba(255,255,255,0.16)" } : null) }}>{t}</button>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {/* ORDERS (newest first) */}
       <div style={styles.grid}>
-        {orders.map((o, i) => (
-          <div key={o.id ?? i} style={styles.card}>
+        {orders.filter((o) => {
+          if (net && netColor(o.network) !== netColor(net)) return false;
+          if (st && !(st === "processing" ? ["processing", "paid", "pending_payment"].includes(o.status) : o.status === st)) return false;
+          const t = q.trim().toLowerCase();
+          if (t && ![o.phone_number, o.evosdata_ref, o.paystack_ref].some((v) => String(v || "").toLowerCase().includes(t))) return false;
+          return true;
+        }).map((o, i) => (
+          <div key={o.id ?? i} style={{ ...styles.card, borderTop: `4px solid ${netColor(o.network)}` }}>
             <h3>{o.network} • {o.bundle}</h3>
 
             {/* 🔥 UPDATED STATUS DISPLAY */}
@@ -128,6 +160,13 @@ export default function Orders({ user } = {}) {
             {(o.evosdata_ref || o.paystack_ref) && (
               <p style={{ ...styles.meta, wordBreak: "break-all" }}>Ref: {o.evosdata_ref || o.paystack_ref}</p>
             )}
+            {setPage && (
+              <button type="button" style={styles.trackBtn}
+                onClick={() => {
+                  try { sessionStorage.setItem("evos_track_prefill", JSON.stringify({ ref: o.evosdata_ref || o.paystack_ref || "" })); } catch { /* ignore */ }
+                  setPage("eta-track");
+                }}>📍 Track this order</button>
+            )}
           </div>
         ))}
       </div>
@@ -142,6 +181,11 @@ const fmt = (d) => {
 };
 
 const styles = {
+  filters: { maxWidth: 900, margin: "0 auto 16px" },
+  search: { width: "100%", boxSizing: "border-box", padding: "12px 14px", borderRadius: 12, border: "1px solid rgba(255,255,255,0.12)", background: "rgba(11,16,23,0.7)", color: "inherit", fontSize: 14, marginBottom: 10 },
+  chips: { display: "flex", gap: 6, flexWrap: "wrap" },
+  chip: { padding: "6px 12px", borderRadius: 99, border: "1px solid rgba(255,255,255,0.16)", background: "transparent", color: "inherit", fontWeight: 700, fontSize: 12, cursor: "pointer" },
+  trackBtn: { marginTop: 8, width: "100%", padding: "9px", borderRadius: 10, border: "1px solid rgba(255,176,32,0.4)", background: "rgba(255,176,32,0.08)", color: "#ffb020", fontWeight: 700, cursor: "pointer", fontSize: 13 },
   meta: { fontSize: 12, opacity: 0.75, margin: "4px 0" },
   container: {
     padding: "24px",

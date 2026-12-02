@@ -254,7 +254,7 @@ export default function App() {
             case "afa":
                 return <Afa />;
             case "orders":
-                return <Orders user={user} theme={theme} />;
+                return <Orders user={user} theme={theme} setPage={navigate} />;
             case "login":
                 return <Login setUser={setUser} setPage={navigate} theme={theme} />;
             case "register":
@@ -288,7 +288,7 @@ export default function App() {
             case "store":
                 return <StorePage setPage={navigate} theme={theme} />;
             case "track-order":
-                return <OrderTracking user={user} setPage={navigate} />;
+                return <ETATrack setPage={navigate} />;
             case "success":
                 return <Success theme={theme} />;
             case "eta-track":
@@ -311,6 +311,7 @@ export default function App() {
             { icon: "home",   label: "Home",            target: "home" },
             { icon: "bolt",   label: "Buy Data",        target: "shop" },
             { icon: "gift",   label: "Spin to Win",     target: "spin", green: true },
+            ...(user ? [{ icon: "wallet", label: "Top Up Wallet", target: "wallet-topup", green: true }] : []),
             { icon: "box",    label: "My Orders",       target: "orders" },
             { icon: "chart",  label: "Dashboard",       target: "dashboard" },
             { icon: "pin",    label: "Track Order",     target: "eta-track" },
@@ -482,10 +483,10 @@ export default function App() {
             )}
 
             {/* ======= INSTALL + COMMUNITY ======= */}
-            {!isStorePage && <InstallBanner {...inst} hidden={sheetOpen} />}
+            {!isStorePage && page !== "forgot-password" && <InstallBanner {...inst} hidden={sheetOpen} />}
             {inst.help && <InstallHelp ios={inst.ios} onClose={() => inst.setHelp(false)} />}
-            <CommunityPopup />
-            <SpinPopup user={user} page={page} setPage={navigate} />
+            {page !== "forgot-password" && <CommunityPopup />}
+            {page !== "forgot-password" && <SpinPopup user={user} page={page} setPage={navigate} />}
         </div>
     );
 }
