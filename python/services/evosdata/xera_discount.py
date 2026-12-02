@@ -43,7 +43,9 @@ DEFAULT_CONFIG = {
     "paystack_fee_pct": Decimal("1.95"),        # Paystack's cut of what the customer pays
     "min_profit_ghs": Decimal("0.30"),          # least EVOS keeps per discounted order
     "no_cost_max_pct": Decimal("2"),            # discount cap for a bundle whose cost is not on file
-    "max_discount_ghs": Decimal("5"),           # hard ceiling in cedis on any one order's discount
+    "max_discount_ghs": Decimal("8"),           # hard ceiling in cedis on any one order's discount
+    "margin_share_pct": Decimal("50"),          # share of the real margin (after fee + min profit) given as discount
+    "respect_agent_floor": True,                # never let a customer pay less than the agent base price
 }
 
 
@@ -79,6 +81,10 @@ def load_config(sb) -> dict:
             for k in ("paystack_fee_pct", "min_profit_ghs", "no_cost_max_pct", "max_discount_ghs"):
                 if row.get(k) is not None:
                     cfg[k] = _dec(row.get(k), DEFAULT_CONFIG[k])
+            if row.get("margin_share_pct") is not None:
+                cfg["margin_share_pct"] = _dec(row.get("margin_share_pct"), DEFAULT_CONFIG["margin_share_pct"])
+            if row.get("respect_agent_floor") is not None:
+                cfg["respect_agent_floor"] = bool(row.get("respect_agent_floor"))
             if row.get("unverified_multiplier") is not None:
                 cfg["unverified_multiplier"] = _dec(row.get("unverified_multiplier"),
                                                     DEFAULT_CONFIG["unverified_multiplier"])
@@ -88,41 +94,72 @@ def load_config(sb) -> dict:
     return cfg
 
 
-def margin_cap(sb, network: Any, bundle: Any, price: Any, cfg: dict) -> Optional[Decimal]:
-    """
-    The most discount this bundle can take without selling below cost. After the discount the customer pays
-    `final`; Paystack keeps fee% of it, so EVOS must still be left with cost + min_profit:
-        final * (1 - fee) >= cost + min_profit
-    The floor is the AGENT BASE PRICE in `base_prices.cost_price`: it is already kept up to date, it sits above what
-    DataMart charges EVOS, and it stops a discounted customer price from undercutting what agents pay. A bundle with
-    no base price on file is held to a small flat percentage instead.
-    """
-    price_d = _dec(price, Decimal("0")).quantize(CENT, ROUND_HALF_UP)
-    if price_d <= 0:
-        return Decimal("0.00")
-    cost = None
-    if sb is not None and network and bundle:
-        try:
-            res = sb.table("base_prices").select("cost_price").eq("network", str(network).upper()) \
-                .eq("bundle", str(bundle)).limit(1).execute()
-            row = (res.data or [None])[0]
-            if row and row.get("cost_price") is not None:
-                cost = _dec(row["cost_price"], Decimal("0"))
-        except Exception as exc:
-            logger.warning("XERA DISCOUNT: cost lookup failed (%s) - using the no-cost cap", exc)
-    if cost is None or cost <= 0:
-        return (price_d * cfg["no_cost_max_pct"] / Decimal("100")).quantize(CENT, ROUND_DOWN)
+def _lookup(sb, table: str, col: str, network: Any, bundle: Any) -> Optional[Decimal]:
+    if sb is None or not network or not bundle:
+        return None
+    try:
+        res = sb.table(table).select(col).eq("network", str(network).upper()).eq("bundle", str(bundle)).limit(1).execute()
+        row = (res.data or [None])[0]
+        if row and row.get(col) is not None:
+            v = _dec(row[col], Decimal("0"))
+            return v if v > 0 else None
+    except Exception as exc:
+        logger.warning("XERA DISCOUNT: %s lookup failed (%s)", table, exc)
+    return None
+
+
+def _room(price_d: Decimal, floor_cost: Decimal, cfg: dict) -> Decimal:
+    """How far the price can fall while Paystack's fee still leaves floor_cost + min_profit."""
     keep = Decimal("1") - cfg["paystack_fee_pct"] / Decimal("100")
-    min_final = ((cost + cfg["min_profit_ghs"]) / keep).quantize(CENT, ROUND_HALF_UP)
+    min_final = ((floor_cost + cfg["min_profit_ghs"]) / keep).quantize(CENT, ROUND_HALF_UP)
     return max(Decimal("0.00"), (price_d - min_final).quantize(CENT, ROUND_DOWN))
 
 
-def compute(price: Any, cfg: dict, max_discount: Optional[Decimal] = None) -> dict:
+def discount_limits(sb, network: Any, bundle: Any, price: Any, cfg: dict) -> tuple:
+    """
+    Returns (ceiling, margin_discount):
+      margin_discount  the discount worked out from the REAL cost of the bundle (data_bundle_costs, DataMart's price):
+                       margin_share_pct of what is left after Paystack's fee and the minimum profit. None when the
+                       real cost is not on file - the old percentage rule is used instead.
+      ceiling          the most any discount may be: never below the agent base price (base_prices.cost_price) so customers don't undercut agents,
+                       or, with no agent price and no real cost, a small flat percentage.
+    """
+    price_d = _dec(price, Decimal("0")).quantize(CENT, ROUND_HALF_UP)
+    if price_d <= 0:
+        return Decimal("0.00"), None
+    real_cost = _lookup(sb, "data_bundle_costs", "cost", network, bundle)
+    margin_discount = None
+    if real_cost is not None:
+        margin_discount = (_room(price_d, real_cost, cfg) * cfg["margin_share_pct"] / Decimal("100"))
+    agent_base = _lookup(sb, "base_prices", "cost_price", network, bundle)
+    if agent_base is not None and cfg.get("respect_agent_floor", True):
+        # With the real cost known the profit is already protected above, so the agent price is only a floor on what
+        # the customer pays. Without it, the agent price stands in for the cost (plus fee and minimum profit).
+        ceiling = max(Decimal("0.00"), price_d - agent_base) if real_cost is not None else _room(price_d, agent_base, cfg)
+    elif real_cost is not None:
+        ceiling = _room(price_d, real_cost, cfg)
+    else:
+        ceiling = (price_d * cfg["no_cost_max_pct"] / Decimal("100")).quantize(CENT, ROUND_DOWN)
+    return ceiling, margin_discount
+
+
+def margin_cap(sb, network: Any, bundle: Any, price: Any, cfg: dict) -> Optional[Decimal]:
+    """Kept for callers/tests that only want the ceiling."""
+    return discount_limits(sb, network, bundle, price, cfg)[0]
+
+
+def compute(price: Any, cfg: dict, max_discount: Optional[Decimal] = None,
+            margin_discount: Optional[Decimal] = None) -> dict:
     """Pure maths. price 5.00 at 4% / 100 XERA per GHS -> discount 0.20, 20 XERA, pay 4.80.
-    `max_discount` (from margin_cap) is an absolute ceiling in GHS on top of the percentage caps."""
+    `margin_discount` (from the real cost) replaces the percentage when known; `max_discount` is an absolute
+    ceiling in GHS; max_pct and max_discount_ghs always apply on top. Margin discounts round DOWN to 0.05."""
     price_d = _dec(price, Decimal("0")).quantize(CENT, ROUND_HALF_UP)
     pct = min(cfg["discount_pct"], cfg["max_pct"])
-    discount = (price_d * pct / Decimal("100")).quantize(CENT, ROUND_HALF_UP)
+    if margin_discount is not None:
+        discount = (margin_discount / Decimal("0.05")).to_integral_value(ROUND_DOWN) * Decimal("0.05")
+        discount = discount.quantize(CENT)
+    else:
+        discount = (price_d * pct / Decimal("100")).quantize(CENT, ROUND_HALF_UP)
     hard_cap = (price_d * cfg["max_pct"] / Decimal("100")).quantize(CENT, ROUND_DOWN)
     discount = min(discount, hard_cap)
     if max_discount is not None:
@@ -164,7 +201,8 @@ def quote(sb, user_id: Optional[int], price: Any, cfg: Optional[dict] = None,
     reason and message so the page can show the normal price with a short note.
     """
     cfg = cfg or load_config(sb)
-    calc = compute(price, cfg, margin_cap(sb, network, bundle, price, cfg))
+    ceiling, margin_disc = discount_limits(sb, network, bundle, price, cfg)
+    calc = compute(price, cfg, ceiling, margin_disc)
     out = {
         "enabled": bool(cfg["enabled"]),
         "eligible": False,

@@ -78,6 +78,49 @@ BEGIN
 END;
 $$;
 
+
+-- ------------------------------------------------------------
+-- REAL DATAMART COSTS -> discount worked out from the real margin
+-- ------------------------------------------------------------
+-- data_bundle_costs = what DataMart actually charges EVOS per bundle (service role only; never sent to browsers).
+-- For a bundle WITH a cost on file the discount is:
+--     margin_share_pct % of ( selling price - Paystack fee - real cost - min_profit_ghs ), rounded down to 0.05,
+--     never more than max_discount_ghs, never below the agent base price, never above max_pct of the price.
+-- A bundle WITHOUT a cost on file keeps the safer rule above (agent base price as the floor).
+CREATE TABLE IF NOT EXISTS data_bundle_costs (
+    network     TEXT NOT NULL,
+    bundle      TEXT NOT NULL,
+    cost        NUMERIC(10,2) NOT NULL CHECK (cost > 0),
+    source      TEXT NOT NULL DEFAULT 'manual',
+    updated_at  TIMESTAMPTZ NOT NULL DEFAULT now(),
+    PRIMARY KEY (network, bundle)
+);
+ALTER TABLE data_bundle_costs ENABLE ROW LEVEL SECURITY;
+REVOKE ALL ON data_bundle_costs FROM PUBLIC, anon, authenticated;
+GRANT SELECT, INSERT, UPDATE, DELETE ON data_bundle_costs TO service_role;
+
+ALTER TABLE xera_discount_config ADD COLUMN IF NOT EXISTS margin_share_pct    NUMERIC(5,2) NOT NULL DEFAULT 50
+    CHECK (margin_share_pct >= 0 AND margin_share_pct <= 100);
+ALTER TABLE xera_discount_config ADD COLUMN IF NOT EXISTS respect_agent_floor BOOLEAN NOT NULL DEFAULT true;
+
+-- MTN costs = DataMart's own prices as seen on 1 Dec 2026. KEEP THESE CURRENT when DataMart changes prices, and
+-- add Telecel / AirtelTigo rows the same way (INSERT ... ON CONFLICT DO UPDATE).
+INSERT INTO data_bundle_costs (network, bundle, cost, source) VALUES
+    ('MTN', '1GB',   4.10, 'datamart-2026-12-01'), ('MTN', '2GB',   8.50, 'datamart-2026-12-01'),
+    ('MTN', '3GB',  12.50, 'datamart-2026-12-01'), ('MTN', '4GB',  16.80, 'datamart-2026-12-01'),
+    ('MTN', '5GB',  20.50, 'datamart-2026-12-01'), ('MTN', '6GB',  24.00, 'datamart-2026-12-01'),
+    ('MTN', '8GB',  32.00, 'datamart-2026-12-01'), ('MTN', '10GB', 40.50, 'datamart-2026-12-01'),
+    ('MTN', '15GB', 59.50, 'datamart-2026-12-01'), ('MTN', '20GB', 79.50, 'datamart-2026-12-01'),
+    ('MTN', '25GB', 96.00, 'datamart-2026-12-01'), ('MTN', '30GB', 118.00, 'datamart-2026-12-01'),
+    ('MTN', '40GB', 158.00, 'datamart-2026-12-01'), ('MTN', '50GB', 197.00, 'datamart-2026-12-01')
+ON CONFLICT (network, bundle) DO UPDATE SET cost = EXCLUDED.cost, source = EXCLUDED.source, updated_at = now();
+
+-- Settings you asked for: 50 XERA per cedi (25 XERA = GH₵ 0.50 off), cap GH₵ 8, half the real margin as discount.
+UPDATE xera_discount_config
+   SET xera_per_ghs = 50, max_discount_ghs = 8, margin_share_pct = 50,
+       max_pct = 12, discount_pct = LEAST(discount_pct, 12)
+ WHERE id = 1;
+
 -- To stop the discount at once (before the backend change is live):
 --   UPDATE xera_discount_config SET enabled = false WHERE id = 1;
 -- To check what the discount is set to:
