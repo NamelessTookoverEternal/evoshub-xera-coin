@@ -2,7 +2,7 @@
    - HTML pages: network-first (so deploys are never served stale), cached copy as offline fallback.
    - Static assets (/assets/*): stale-while-revalidate.
    - Never touches non-GET, cross-origin, or /api requests (auth, payments, Supabase stay live). */
-const VERSION = 'evoshub-v1'
+const VERSION = 'evoshub-v2'
 const SHELL = ['/appevoxera', '/assets/images/evoxera.png', '/assets/icons/icon-192.png']
 
 self.addEventListener('install', (event) => {
@@ -53,4 +53,38 @@ self.addEventListener('fetch', (event) => {
       )
     )
   }
+})
+
+/* ---- Evoxera Technology notifications (web push) ---- */
+self.addEventListener('push', (event) => {
+  let d = {}
+  try { d = event.data ? event.data.json() : {} } catch (_e) { d = { title: 'Evoxera Technology', body: event.data ? event.data.text() : '' } }
+  const title = d.title || 'Evoxera Technology'
+  event.waitUntil((async () => {
+    const wins = await self.clients.matchAll({ type: 'window', includeUncontrolled: true })
+    // tell any open page so it can play the chime and refresh its bell
+    wins.forEach((w) => w.postMessage({ type: 'evoxera-push', kind: d.kind || '' }))
+    await self.registration.showNotification(title, {
+      body: d.body || '',
+      icon: '/assets/icons/icon-192.png',
+      badge: '/assets/icons/icon-192.png',
+      tag: d.kind ? `evoxera-${d.kind}` : 'evoxera',
+      renotify: true,
+      silent: false,
+      vibrate: [120, 60, 120],
+      data: { url: d.url || '/hub/' },
+    })
+  })())
+})
+
+self.addEventListener('notificationclick', (event) => {
+  event.notification.close()
+  const target = (event.notification.data && event.notification.data.url) || '/hub/'
+  event.waitUntil((async () => {
+    const wins = await self.clients.matchAll({ type: 'window', includeUncontrolled: true })
+    for (const w of wins) {
+      if ('focus' in w) { await w.focus(); if ('navigate' in w) { try { await w.navigate(target) } catch (_e) {} } return }
+    }
+    if (self.clients.openWindow) await self.clients.openWindow(target)
+  })())
 })

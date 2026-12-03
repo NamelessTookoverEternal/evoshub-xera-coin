@@ -25,16 +25,14 @@ import Afa                from "./pages/Afa";
 import AgentBuyAfa        from "./pages/AgentBuyAfa";
 import SpinWheel          from "./pages/SpinWheel";
 import BecomeAgent        from "./pages/BecomeAgent";
-import SpinPopup          from "./components/SpinPopup";
-import CommunityPopup     from "./components/CommunityPopup";
-import { InstallBanner, InstallHelp, useInstall } from "./components/InstallApp";
+import NotificationCenter from "./components/NotificationCenter";
+import { InstallHelp, useInstall } from "./components/InstallApp";
 import { Icon } from "./components/Icons";
 import { withBase, stripBase, asset } from "./lib/basePath";
 import AuthPrompt from "./components/AuthPrompt";
 import GuestBanner from "./components/GuestBanner";
 import { ssoFromHub, clearEvosdataSession, hubSessionEnded, hubSessionValid, hubSignInUrl, HUB_PROTECTED_PAGES } from "./lib/hubSession";
 import { IS_HUB_MOUNT } from "./lib/basePath";
-import XeraPromo from "./components/XeraPromo";
 
 export default function App() {
     const [page, setPage]         = useState("home");
@@ -446,10 +444,8 @@ export default function App() {
             {/* ======= PAGE ======= */}
             <main className="vy-main">
                 {IS_HUB_MOUNT && !user && !hubSessionValid() && <GuestBanner />}
-                {(page === "home" || page === "dashboard") && <XeraPromo.Card />}
                 {renderPage()}
             </main>
-            <XeraPromo.Popup page={page} />
 
             {/* ======= BOTTOM DOCK ======= */}
             {hasDock && (
@@ -483,10 +479,8 @@ export default function App() {
             )}
 
             {/* ======= INSTALL + COMMUNITY ======= */}
-            {!isStorePage && page !== "forgot-password" && <InstallBanner {...inst} hidden={sheetOpen} />}
             {inst.help && <InstallHelp ios={inst.ios} onClose={() => inst.setHelp(false)} />}
-            {page !== "forgot-password" && <CommunityPopup />}
-            {page !== "forgot-password" && <SpinPopup user={user} page={page} setPage={navigate} />}
+            {!isStorePage && <NotificationCenter user={user} page={page} setPage={navigate} inst={inst} />}
         </div>
     );
 }

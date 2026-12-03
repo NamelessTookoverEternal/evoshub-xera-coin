@@ -1,0 +1,169 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { getOrders } from "../api";
+import { userApi } from "../lib/userApi";
+import { COMMUNITY_URL } from "../lib/community";
+import { IS_HUB_MOUNT } from "../lib/basePath";
+
+// ONE floating bell for the whole app. Everything that used to pop up (spin, community, XERA, install,
+// delivered orders) lands here instead, and the red number is how many are new.
+const XERA_URL = IS_HUB_MOUNT ? "/xera" : "https://evoshub.xyz/xera";
+const READ_KEY = "evosNcRead";
+const MUTE_KEY = "evosNcMute";
+const HIDE_ON = new Set(["store", "login", "register", "forgot-password"]);
+
+const ls = {
+  get: (k) => { try { return localStorage.getItem(k); } catch { return null; } },
+  set: (k, v) => { try { localStorage.setItem(k, v); } catch { /* ignore */ } },
+};
+const readSet = () => { try { return new Set(JSON.parse(ls.get(READ_KEY) || "[]")); } catch { return new Set(); } };
+const saveSet = (s) => ls.set(READ_KEY, JSON.stringify([...s].slice(-300)));
+const money = (n) => `GH₵ ${Number(n || 0).toFixed(2)}`;
+const ago = (iso) => {
+  const m = Math.max(0, Math.round((Date.now() - new Date(iso).getTime()) / 60000));
+  return m < 1 ? "just now" : m < 60 ? `${m} min ago` : m < 1440 ? `${Math.floor(m / 60)} h ago` : `${Math.floor(m / 1440)} d ago`;
+};
+
+let ctx = null;
+function chime() {
+  if (ls.get(MUTE_KEY) === "1") return;
+  try {
+    ctx = ctx || new (window.AudioContext || window.webkitAudioContext)();
+    if (ctx.state === "suspended") ctx.resume();
+    const t0 = ctx.currentTime;
+    [[880, 0], [1318, 0.14]].forEach(([f, d]) => {
+      const o = ctx.createOscillator(), g = ctx.createGain();
+      o.type = "sine"; o.frequency.value = f;
+      g.gain.setValueAtTime(0.0001, t0 + d);
+      g.gain.exponentialRampToValueAtTime(0.25, t0 + d + 0.02);
+      g.gain.exponentialRampToValueAtTime(0.0001, t0 + d + 0.35);
+      o.connect(g).connect(ctx.destination);
+      o.start(t0 + d); o.stop(t0 + d + 0.4);
+    });
+  } catch { /* sound is optional */ }
+}
+
+export default function NotificationCenter({ user, page, setPage, inst }) {
+  const [open, setOpen] = useState(false);
+  const [orders, setOrders] = useState([]);
+  const [canSpin, setCanSpin] = useState(false);
+  const [joined, setJoined] = useState(() => ls.get("evosCommunityJoined") === "1");
+  const [read, setRead] = useState(readSet);
+  const [muted, setMuted] = useState(() => ls.get(MUTE_KEY) === "1");
+  const seenOrders = useRef(null);
+
+  const userId = (() => {
+    try { return user?.id || localStorage.getItem("user_id") || JSON.parse(localStorage.getItem("user") || "{}")?.id || null; }
+    catch { return user?.id || null; }
+  })();
+
+  // delivered / failed orders (polled while the page is visible)
+  const loadOrders = useCallback(async () => {
+    if (!userId) { setOrders([]); return; }
+    try {
+      const res = await getOrders(userId);
+      const list = Array.isArray(res?.data?.orders) ? res.data.orders : [];
+      const recent = list.filter((o) => ["successful", "failed"].includes(o.status) && Date.now() - new Date(o.created_at).getTime() < 3 * 864e5);
+      const ids = new Set(recent.filter((o) => o.status === "successful").map((o) => o.id));
+      if (seenOrders.current) { for (const id of ids) if (!seenOrders.current.has(id)) { chime(); break; } }
+      seenOrders.current = ids;
+      setOrders(recent);
+    } catch { /* try again next tick */ }
+  }, [userId]);
+
+  useEffect(() => {
+    loadOrders();
+    const t = setInterval(() => { if (document.visibilityState === "visible") loadOrders(); }, 45000);
+    return () => clearInterval(t);
+  }, [loadOrders]);
+
+  // free spin
+  useEffect(() => {
+    if (!user?.id || !user?.user_token) { setCanSpin(false); return; }
+    let live = true;
+    userApi(user, `/spin/status?user_id=${user.id}`).then((r) => { if (live) setCanSpin(!!(r.ok && (r.data.can_spin || r.data.pending_prize))); });
+    return () => { live = false; };
+  }, [user?.id, user?.user_token]);
+
+  // let any code open the panel (the old "evos:community" trigger now opens the bell)
+  useEffect(() => {
+    const fn = () => setOpen(true);
+    window.addEventListener("evos:community", fn);
+    return () => window.removeEventListener("evos:community", fn);
+  }, []);
+
+  const today = new Date().toISOString().slice(0, 10);
+  const items = useMemo(() => {
+    const out = [];
+    orders.forEach((o) => {
+      const ok = o.status === "successful";
+      out.push({
+        id: `order-${o.id}-${o.status}`, at: o.delivered_at || o.created_at, ico: ok ? "✅" : "⚠️",
+        title: ok ? "Data delivered" : "Delivery failed",
+        lines: [`${o.network || ""} ${o.bundle || ""} → ${o.phone_number || ""}`, `${money(o.price)} · Ref ${o.evosdata_ref || o.paystack_ref || "-"}`, ok ? `Delivered ${ago(o.delivered_at || o.created_at)}` : "Contact support if you were charged."],
+        actions: [{ t: "Track order", run: () => { try { sessionStorage.setItem("evos_track_prefill", JSON.stringify({ ref: o.evosdata_ref || o.paystack_ref || "" })); } catch { /* ignore */ } setPage("eta-track"); } }, { t: "My orders", run: () => setPage("orders") }],
+      });
+    });
+    if (canSpin) out.push({ id: `spin-${today}`, ico: "🎡", title: "Your free spin is ready", lines: ["Win free data, from 1GB up to 10GB."], actions: [{ t: "Spin now", run: () => setPage("spin"), primary: true }], sticky: true });
+    if (!joined) out.push({ id: "community", ico: "💬", title: "Join the EVOS community", lines: ["Price drops, restock alerts and quick help on WhatsApp."], actions: [{ t: "Join community", primary: true, run: () => { ls.set("evosCommunityJoined", "1"); setJoined(true); window.open(COMMUNITY_URL, "_blank", "noopener"); } }], sticky: true });
+    out.push({ id: "xera-live", ico: "⛏️", title: "XERA is live", lines: ["Mine and claim XERA every day in the XERA app."], actions: [{ t: "Open XERA", primary: true, run: () => { window.location.href = XERA_URL; } }] });
+    const installed = ls.get("evosInstalled") === "1";
+    if (inst && !inst.standalone && !installed && (inst.native || inst.ios)) out.push({ id: "install", ico: "📲", title: "Install the EVOS Data app", lines: ["Faster access from your home screen."], actions: [{ t: "Install", primary: true, run: () => inst.install() }], sticky: true });
+    return out.sort((a, b) => (b.at ? new Date(b.at).getTime() : 0) - (a.at ? new Date(a.at).getTime() : 0));
+  }, [orders, canSpin, joined, inst, today, setPage]);
+
+  const unread = items.filter((i) => !read.has(i.id)).length;
+
+  const toggle = () => {
+    const next = !open;
+    setOpen(next);
+    if (next) { const s = new Set(read); items.forEach((i) => s.add(i.id)); saveSet(s); setTimeout(() => setRead(s), 600); }
+  };
+
+  if (HIDE_ON.has(page)) return null;
+
+  return (
+    <div data-no-community data-nc-root>
+      <style>{`
+        .nc-fab{position:fixed;z-index:9000;right:14px;bottom:calc(var(--dock,0px) + 16px);width:56px;height:56px;border-radius:50%;border:0;cursor:pointer;color:#fff;font-size:24px;display:grid;place-items:center;background:linear-gradient(145deg,#3b82f6,#1e40af);box-shadow:0 10px 28px rgba(37,99,235,.45),0 0 0 3px rgba(11,16,23,.9)}
+        .nc-fab .n{position:absolute;top:-4px;right:-4px;min-width:22px;height:22px;padding:0 6px;border-radius:999px;display:grid;place-items:center;font-size:12px;font-weight:900;background:linear-gradient(145deg,#ff5468,#e0112b);border:2px solid #0b1017}
+        .nc-scrim{position:fixed;inset:0;z-index:9001;background:rgba(5,8,12,.5)}
+        .nc-panel{position:fixed;z-index:9002;right:12px;left:12px;bottom:calc(var(--dock,0px) + 84px);max-width:400px;margin-left:auto;max-height:70vh;overflow:auto;background:#0f1722;color:#e5e7eb;border:1px solid rgba(255,255,255,.12);border-radius:18px;box-shadow:0 24px 60px rgba(0,0,0,.6)}
+        .nc-h{position:sticky;top:0;background:#0f1722;padding:13px 14px;display:flex;justify-content:space-between;align-items:center;font-weight:800;border-bottom:1px solid rgba(255,255,255,.08)}
+        .nc-h button{background:none;border:1px solid rgba(255,255,255,.16);color:inherit;border-radius:10px;padding:5px 9px;font-size:12px;cursor:pointer}
+        .nc-i{display:flex;gap:11px;padding:13px 14px;border-bottom:1px solid rgba(255,255,255,.06)}
+        .nc-i .e{font-size:22px;line-height:1.2}
+        .nc-i b{display:block;font-size:14px}.nc-i p{margin:3px 0 0;font-size:12.5px;color:#9fb0c6;word-break:break-word}
+        .nc-a{display:flex;gap:7px;margin-top:9px;flex-wrap:wrap}
+        .nc-a button{padding:8px 12px;border-radius:10px;border:1px solid rgba(255,255,255,.18);background:transparent;color:#fff;font-weight:700;font-size:12.5px;cursor:pointer}
+        .nc-a button.p{background:#2563eb;border-color:#2563eb}
+        .nc-new{width:8px;height:8px;border-radius:50%;background:#ef4444;margin-top:7px;flex:none}
+        .nc-empty{padding:28px 14px;text-align:center;color:#9fb0c6;font-size:13px}`}</style>
+      <button className="nc-fab" onClick={toggle} aria-label={`Notifications${unread ? `, ${unread} new` : ""}`}>
+        🔔{unread > 0 && <span className="n">{unread > 9 ? "9+" : unread}</span>}
+      </button>
+      {open && (
+        <>
+          <div className="nc-scrim" onClick={() => setOpen(false)} />
+          <div className="nc-panel" role="dialog" aria-label="Notifications">
+            <div className="nc-h">
+              <span>Notifications</span>
+              <button onClick={() => { const m = !muted; setMuted(m); ls.set(MUTE_KEY, m ? "1" : "0"); if (!m) chime(); }}>{muted ? "🔇 Sound off" : "🔊 Sound on"}</button>
+            </div>
+            {items.length === 0 && <div className="nc-empty">You're all caught up.</div>}
+            {items.map((i) => (
+              <div className="nc-i" key={i.id}>
+                <div className="e">{i.ico}</div>
+                <div style={{ flex: 1, minWidth: 0 }}>
+                  <b>{i.title}</b>
+                  {i.lines.map((l, k) => <p key={k}>{l}</p>)}
+                  <div className="nc-a">{i.actions.map((a) => <button key={a.t} className={a.primary ? "p" : ""} onClick={() => { setOpen(false); a.run(); }}>{a.t}</button>)}</div>
+                </div>
+                {!read.has(i.id) && <span className="nc-new" />}
+              </div>
+            ))}
+          </div>
+        </>
+      )}
+    </div>
+  );
+}

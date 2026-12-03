@@ -2,7 +2,7 @@
 Evoxera Technology notifications: an in-app bell plus web push, for Hub users.
 
 What notifies (all sent by one background watcher, so no existing code path had to change):
-    order   - an EVOS Data order was delivered, or could not be delivered (the only EVOS Data alert)
+    order   - a data order was delivered
     claim   - an on-chain XERA claim was confirmed
     mining  - a 24h mining session finished (time to claim)
     update  - a new post in the Updates channel
@@ -44,7 +44,7 @@ TIP_HOUR_UTC = 9          # Ghana is UTC, so 09:00 local
 
 TIPS = [
     ("Mine more XERA", "Use hashrate to mine more XERA every 24 hours. Open the XERA app to boost your rate."),
-    ("Boost your hashrate", "More hashrate means more XERA from every 24-hour session. Check the hashrate options in the XERA app."),
+    ("Save with XERA", "Use your XERA for a discount on EVOS Data bundles at checkout."),
     ("Your mining is waiting", "Start today's 24-hour mining session in the XERA app and keep your streak going."),
     ("Daily reward", "Claim your daily XERA reward in the XERA app before the day ends."),
     ("Invite and earn", "Share your XERA invite link. You both earn when a friend starts mining."),
@@ -164,19 +164,13 @@ def _iso(dt: datetime) -> str:
 
 
 def _scan_orders(now: datetime) -> None:  # last 6 hours only, so the first run never floods old events
-    """EVOS Data orders: tell the Hub user whether the bundle was delivered or not. Nothing else from EVOS Data."""
     rows = supabase.table("orders").select("id,user_id,network,bundle,phone_number,status,created_at") \
-        .in_("status", ["successful", "failed"]).not_.is_("user_id", "null") \
+        .eq("status", "successful").not_.is_("user_id", "null") \
         .gte("created_at", _iso(now - timedelta(hours=6))).order("created_at", desc=True).limit(200).execute().data or []
     for r in rows:
-        what = f"{r.get('network','')} {r.get('bundle','')}".strip()
-        if r["status"] == "successful":
-            notify(int(r["user_id"]), "order", "Data delivered", f"{what} reached {r.get('phone_number','')}.",
-                   "/evosdata/orders", f"order-{r['id']}")
-        else:
-            notify(int(r["user_id"]), "order", "Data not delivered",
-                   f"{what} to {r.get('phone_number','')} could not be delivered. Open EVOS Data orders for details.",
-                   "/evosdata/orders", f"order-{r['id']}-failed")
+        notify(int(r["user_id"]), "order", "Data delivered",
+               f"{r.get('network','')} {r.get('bundle','')} reached {r.get('phone_number','')}.",
+               "/evosdata/orders", f"order-{r['id']}")
 
 
 def _scan_claims(now: datetime) -> None:

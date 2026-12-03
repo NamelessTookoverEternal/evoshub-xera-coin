@@ -26,3 +26,4 @@ pytoniq-core==0.1.46
 # --- EVOSGPT (merged into this backend): PDF/Word export ---
 reportlab==4.2.2
 python-docx==1.1.2
+pywebpush==2.0.0
