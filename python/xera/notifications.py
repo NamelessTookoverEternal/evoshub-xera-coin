@@ -99,6 +99,11 @@ def notify(user_id: int, kind: str, title: str, body: str = "", url: str = "/hub
             _push_one(s, {"title": title, "body": body, "url": url, "kind": kind})
     except Exception as e:
         logger.warning("notify push lookup failed: %s", e)
+    try:
+        from xera.routes_telegram import send_to_user      # linked Telegram chat gets the same message
+        send_to_user(user_id, title, body, url)
+    except Exception as e:
+        logger.warning("notify telegram failed: %s", e)
     return True
 
 

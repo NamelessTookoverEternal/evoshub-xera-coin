@@ -1,5 +1,6 @@
 // EVOS Hub — PWA support: service worker registration + optional install prompt.
 import "./hub-notify.js"
+import "./telegram-app.js"
 // Installation is never forced. Tapping an install button either opens the browser's own install
 // popup (Chrome, Edge, Samsung Internet on Android/desktop) or, where the browser has no such popup
 // (iPhone, in-app browsers like WhatsApp/Facebook, Firefox), our own "Install on your home screen" popup.
