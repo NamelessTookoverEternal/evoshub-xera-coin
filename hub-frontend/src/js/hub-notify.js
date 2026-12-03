@@ -44,6 +44,16 @@ const ago = (iso) => {
   return m < 1 ? 'now' : m < 60 ? `${m}m` : m < 1440 ? `${Math.floor(m / 60)}h` : `${Math.floor(m / 1440)}d`
 }
 const esc = (s) => String(s || '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]))
+// Small popup for a brand-new notification (auto-hides), in addition to the bell.
+function toast(n) {
+  if (!n) return
+  const t = document.createElement('a')
+  t.href = n.url || '/hub/'
+  t.style.cssText = 'position:fixed;top:64px;right:12px;z-index:9991;width:min(320px,calc(100vw - 24px));padding:12px 14px;border-radius:14px;background:#0f172a;color:#e5e7eb;border:1px solid rgba(96,165,250,.5);box-shadow:0 14px 40px rgba(0,0,0,.5);text-decoration:none;font:13px system-ui,sans-serif;animation:evxIn .25s ease'
+  t.innerHTML = `<b style="display:block;font-size:14px">${ICON[n.kind] || '🔔'} ${esc(n.title)}</b><span style="opacity:.8">${esc(n.body)}</span>`
+  document.body.appendChild(t)
+  setTimeout(() => t.remove(), 7000)
+}
 const ICON = { order: '📦', claim: '✅', mining: '⛏️', update: '📣', tip: '💡' }
 
 function css() {
@@ -116,7 +126,7 @@ async function refresh(first = false) {
     if (r.status !== 'ok') return
     const newest = r.items.length ? r.items[0].id : 0
     const seen = Number(store.get(SEEN_KEY) || 0)
-    if (!first && newest > seen && r.unread > 0) chime()
+    if (!first && newest > seen && r.unread > 0) { chime(); toast(r.items.find((x) => x.id > seen && !x.read_at)) }
     if (newest > seen) store.set(SEEN_KEY, String(newest))
     state.items = r.items; state.unread = r.unread
     render()
@@ -134,7 +144,7 @@ async function mount() {
   timer = setInterval(() => { if (document.visibilityState === 'visible') refresh() }, 30000)
   document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') refresh() })
   document.addEventListener('click', (e) => { if (state.open && root && !root.contains(e.target)) { state.open = false; render() } })
-  if ('serviceWorker' in navigator) navigator.serviceWorker.addEventListener('message', (e) => { if (e.data && e.data.type === 'evoxera-push') { chime(); refresh() } })
+  if ('serviceWorker' in navigator) navigator.serviceWorker.addEventListener('message', (e) => { if (e.data && e.data.type === 'evoxera-push') { refresh() } })
 }
 
 function unmount() { if (timer) clearInterval(timer); timer = null; if (root) root.remove(); root = null }
