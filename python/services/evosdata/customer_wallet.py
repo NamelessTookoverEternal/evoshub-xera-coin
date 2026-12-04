@@ -20,7 +20,6 @@ Rules (agreed with the owner):
   * The money and the order are created in ONE database transaction (wallet_purchase), so a crash can never take
     money without an order. A wallet order that fails is refunded automatically by a database trigger.
 """
-from __future__ import annotations
 
 import importlib
 import logging
