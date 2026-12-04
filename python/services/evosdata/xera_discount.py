@@ -132,6 +132,10 @@ def discount_limits(sb, network: Any, bundle: Any, price: Any, cfg: dict) -> tup
     if real_cost is not None:
         margin_discount = (_room(price_d, real_cost, cfg) * cfg["margin_share_pct"] / Decimal("100"))
     agent_base = _lookup(sb, "base_prices", "cost_price", network, bundle)
+    if margin_discount is None and agent_base is not None and cfg.get("respect_agent_floor", True):
+        # No real DataMart cost on file (Telecel / AirtelTigo today): the agent base price stands in for the cost,
+        # so every network is guarded the same way and a discount can never push the sale under the agent price.
+        margin_discount = _room(price_d, agent_base, cfg) * cfg["margin_share_pct"] / Decimal("100")
     if agent_base is not None and cfg.get("respect_agent_floor", True):
         # With the real cost known the profit is already protected above, so the agent price is only a floor on what
         # the customer pays. Without it, the agent price stands in for the cost (plus fee and minimum profit).
