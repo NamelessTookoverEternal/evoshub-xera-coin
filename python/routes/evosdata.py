@@ -83,11 +83,21 @@ def mount_evosdata(app: FastAPI, prefix: str = PREFIX) -> bool:
 
     # Optional modules: a failure in one must never take the API down (as before).
     mount = _Mount(app, router)
+    module_status = {}
     for name in ("dashxera", "evoxera_bot", "spin", "agent_fee", "customer_wallet"):
         try:
             __import__(f"services.evosdata.{name}", fromlist=["install"]).install(mount)
+            module_status[name] = "ok"
+            print(f"EVOSDATA module {name}: mounted", flush=True)
         except Exception as exc:
+            module_status[name] = "failed"
             logger.error("EVOSDATA %s: failed to mount (%s) — API continues without it", name.upper(), exc)
+            print(f"EVOSDATA module {name}: FAILED to mount: {type(exc).__name__}: {exc}", flush=True)
+
+    @router.get("/_modules")
+    def _modules():
+        """Which optional EVOS Data modules are running (names and ok/failed only)."""
+        return module_status
 
     # Background retry loops the standalone app started on startup (unchanged function).
     if background_jobs_enabled():
