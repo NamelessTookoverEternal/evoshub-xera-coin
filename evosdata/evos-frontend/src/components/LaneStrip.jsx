@@ -1,29 +1,40 @@
 import { useEffect, useState } from "react";
 import API from "../api";
 
-// Two slim cards above the network picker, for everyone (guests included). From the latest deliveries across the
-// whole platform: EVOS lane = the fastest, Standard lane = the slowest. Read-only.
+// Two slim cards above the network picker, for everyone (guests included). One order per card, never a queue.
+// EVOS lane = fastest recent delivery. Standard lane = the next one (a bit slower), or the oldest order that has been
+// processing for 1 hr+ ("moved to Standard lane"), which turns red after 4 hr+ ("delayed"). Display only.
 
-const fmt = (s) => (s == null ? "—" : s < 60 ? `${Math.max(1, s)}s` : `~${Math.round(s / 60)} min`);
+const fmt = (s) => {
+  if (s == null) return "—";
+  if (s < 60) return `${Math.max(1, s)}s`;
+  const m = Math.round(s / 60);
+  if (m < 60) return `~${m} min`;
+  const h = Math.floor(m / 60), r = m % 60;
+  return r ? `${h} hr ${r} min` : `${h} hr`;
+};
 const clock = (iso) => {
   if (!iso) return "";
   try { return new Date(iso).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", hour12: false }); } catch { return ""; }
 };
 
+const COLORS = { slow: "#f59e0b", moved: "#f59e0b", delayed: "#ef4444", idle: "#64748b" };
+
 function Lane({ name, accent, lane }) {
-  const slow = lane.state === "slow";
-  const idle = lane.state === "idle";
-  const color = slow ? "#f59e0b" : idle ? "#64748b" : accent;
+  const st = lane.state;
+  const idle = st === "idle";
+  const pending = st === "moved" || st === "delayed";
+  const color = COLORS[st] || accent;
+  const label = idle ? "—" : st === "slow" ? `slow · ${fmt(lane.seconds)}` : st === "delayed" ? `delayed · ${fmt(lane.seconds)}`
+    : st === "moved" ? `processing · ${fmt(lane.seconds)}` : fmt(lane.seconds);
   return (
     <div style={{ borderRadius: 12, padding: "6px 10px", background: "rgba(255,255,255,0.04)",
-                  border: "1px solid rgba(255,255,255,0.09)", minWidth: 0 }}>
+                  border: `1px solid ${st === "delayed" ? "rgba(239,68,68,0.45)" : "rgba(255,255,255,0.09)"}`, minWidth: 0 }}>
       <div style={{ display: "flex", alignItems: "center", gap: 6, fontWeight: 700, fontSize: 11.5, color }}>
         <span className="lane-dot" style={{ width: 7, height: 7, borderRadius: "50%", background: color,
               boxShadow: `0 0 0 3px ${color}2e`, flex: "none" }} />
         <span style={{ whiteSpace: "nowrap" }}>{name}</span>
-        <span style={{ marginLeft: "auto", color: "#e5e7eb", whiteSpace: "nowrap" }}>
-          {idle ? "—" : slow ? `slow · ${fmt(lane.seconds)}` : fmt(lane.seconds)}
-        </span>
+        <span style={{ marginLeft: "auto", color: "#e5e7eb", whiteSpace: "nowrap" }}>{label}</span>
       </div>
       <div style={{ opacity: 0.7, fontSize: 10.5, marginTop: 2, lineHeight: 1.45, whiteSpace: "nowrap" }}>
         {lane.ref ? (
@@ -32,10 +43,13 @@ function Lane({ name, accent, lane }) {
               <span>Placed {clock(lane.placed_at)}</span>
               <span style={{ fontFamily: "ui-monospace, Menlo, monospace", opacity: 0.85 }}>{lane.ref}</span>
             </div>
-            <div>Delivered {clock(lane.delivered_at)}</div>
+            <div>{pending ? "Delivered …" : `Delivered ${clock(lane.delivered_at)}`}</div>
           </>
         ) : <><div>Placed …</div><div>Delivered …</div></>}
       </div>
+      {lane.note && (
+        <div style={{ marginTop: 3, fontSize: 10, lineHeight: 1.3, color, whiteSpace: "normal" }}>{lane.note}</div>
+      )}
     </div>
   );
 }
