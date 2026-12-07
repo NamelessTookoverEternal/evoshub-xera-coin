@@ -2,8 +2,9 @@ import { useEffect, useState } from "react";
 import API from "../api";
 
 // Two slim cards above the network picker, for everyone (guests included). One order per card, never a queue.
-// EVOS lane = fastest recent delivery. Standard lane = the next one (a bit slower), or the oldest order that has been
-// processing for 1 hr+ ("moved to Standard lane"), which turns red after 4 hr+ ("delayed"). Display only.
+// Built from the 2 latest orders: a new order shows "processing" at once until delivered. 1 order -> EVOS lane;
+// 2 orders -> first on EVOS, second on Standard; both delivered -> fastest on EVOS, slowest on Standard.
+// Processing 4 hr+ turns red ("delayed"). Display only.
 
 const fmt = (s) => {
   if (s == null) return "—";
@@ -18,15 +19,15 @@ const clock = (iso) => {
   try { return new Date(iso).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", hour12: false }); } catch { return ""; }
 };
 
-const COLORS = { slow: "#f59e0b", moved: "#f59e0b", delayed: "#ef4444", idle: "#64748b" };
+const COLORS = { slow: "#f59e0b", delayed: "#ef4444", idle: "#64748b" };
 
 function Lane({ name, accent, lane }) {
   const st = lane.state;
   const idle = st === "idle";
-  const pending = st === "moved" || st === "delayed";
+  const pending = st === "processing" || st === "delayed";
   const color = COLORS[st] || accent;
   const label = idle ? "—" : st === "slow" ? `slow · ${fmt(lane.seconds)}` : st === "delayed" ? `delayed · ${fmt(lane.seconds)}`
-    : st === "moved" ? `processing · ${fmt(lane.seconds)}` : fmt(lane.seconds);
+    : st === "processing" ? "processing…" : fmt(lane.seconds);
   return (
     <div style={{ borderRadius: 12, padding: "6px 10px", background: "rgba(255,255,255,0.04)",
                   border: `1px solid ${st === "delayed" ? "rgba(239,68,68,0.45)" : "rgba(255,255,255,0.09)"}`, minWidth: 0 }}>
@@ -74,7 +75,7 @@ export default function LaneStrip() {
       } catch { /* keep what is showing */ }
     };
     load();
-    const t = setInterval(load, 60000);
+    const t = setInterval(load, 15000);
     return () => { alive = false; clearInterval(t); };
   }, []);
 
