@@ -45,6 +45,7 @@ from utils.rate_limit import limiter          # the Hub's single shared limiter
 from services.evosdata.db import get_supabase
 from services.evosdata import datamart_stock
 from services.evosdata import xera_discount
+from services.evosdata import pricing as pay_pricing
 from utils.product_switches import require_on as _require_on
 
 # New purchases are refused while admins have EVOS Data switched off (with enforcement on).
@@ -3744,8 +3745,10 @@ def create_order(request: Request, data: CreateOrderRequest):
         callback_url = f"{callback_base(request)}/success"
 
         # ── Optional XERA discount (server decides; browser only asks) ──
-        paystack_body = {"email": customer_email, "amount": int(price * 100), "callback_url": callback_url}
-        charge_price = price
+        # Customer purchases only: Paystack costs the wallet price (base price, XERA discount applied) + the
+        # payment-fee surcharge (pricing.py). Agent stores use their own endpoints and are not touched.
+        charge_price = pay_pricing.quote(price)["paystack"]
+        paystack_body = {"email": customer_email, "amount": int(round(charge_price * 100)), "callback_url": callback_url}
         discount_info = None
         if data.use_xera:
             if not data.user_id:
@@ -3759,8 +3762,8 @@ def create_order(request: Request, data: CreateOrderRequest):
             except xera_discount.DiscountError as de:
                 hold_ref = None
                 raise HTTPException(400, de.message)
-            charge_price = q["final_price"]
-            paystack_body["amount"] = q["final_pesewas"]     # exact pesewas, no float rounding
+            charge_price = pay_pricing.quote(q["final_price"])["paystack"]
+            paystack_body["amount"] = int(round(charge_price * 100))     # exact pesewas, no float rounding
             paystack_body["reference"] = hold_ref
             discount_info = xera_discount.public_quote(q)
 

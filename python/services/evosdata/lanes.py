@@ -5,7 +5,7 @@ Each lane card shows ONE order, so nothing can pile up in a lane.
 
   EVOS lane     = the fastest delivery among the latest delivered orders (any customer, any network).
   Standard lane = normally the next one after it (second fastest, so a bit slower than EVOS).
-                  If an order has been "processing" for MOVE_AFTER_SECONDS (1 hr) or more, the oldest such
+                  If an order has been "processing" for MOVE_AFTER_SECONDS (20 min, set LANES_MOVE_AFTER_MINUTES) or more, the oldest such
                   order is shown here as "moved to Standard lane for fast validation" instead.
                   Still processing after DELAYED_AFTER_SECONDS (4 hr) -> the card turns red: "delayed".
 
@@ -36,7 +36,7 @@ def _int_env(name: str, default: int) -> int:
 
 
 SAMPLE_SIZE = _int_env("LANES_SAMPLE_SIZE", 10)                       # latest delivered orders that are compared
-MOVE_AFTER_SECONDS = _int_env("LANES_MOVE_AFTER_MINUTES", 60) * 60    # processing this long -> Standard lane
+MOVE_AFTER_SECONDS = _int_env("LANES_MOVE_AFTER_MINUTES", 20) * 60    # processing this long -> Standard lane
 DELAYED_AFTER_SECONDS = _int_env("LANES_DELAYED_AFTER_MINUTES", 240) * 60   # processing this long -> red "delayed"
 IGNORE_AFTER_SECONDS = _int_env("LANES_IGNORE_AFTER_HOURS", 48) * 3600      # older than this is a manual case
 SLOW_DELIVERY_SECONDS = 600       # a delivered order that took longer than this shows amber "slow"

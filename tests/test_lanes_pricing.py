@@ -30,13 +30,16 @@ assert out["standard"]["seconds"] > out["evos"]["seconds"]
 rows.append(done("FAST0009", 5, 1))
 assert lanes.compute(rows, [], NOW)["evos"]["ref"] == "FA•••••9"
 
-# processing under 1 hr is not moved; 1 hr+ is moved; 4 hr+ is delayed
-assert lanes.compute(rows, [proc("OLD00001", 59)], NOW)["standard"]["state"] != "moved"
+# processing under 20 min is not moved; 20 min+ is moved; 4 hr+ is delayed
+assert lanes.compute(rows, [proc("OLD00001", 19)], NOW)["standard"]["state"] != "moved"
 m = lanes.compute(rows, [proc("OLD00001", 90)], NOW)
 assert m["standard"]["state"] == "moved" and m["standard"]["note"].startswith("Moved to Standard") and m["moved_count"] == 1
 d = lanes.compute(rows, [proc("OLD00001", 90), proc("OLD00002", 300)], NOW)
 assert d["standard"]["state"] == "delayed" and d["standard"]["ref"] == "OL•••••2" and d["delayed_count"] == 1
 assert d["moved_count"] == 2                       # one card shown, the count is kept, nothing overflows
+# the 20-minute example: order A processing 20 min, a later order delivered in 2 min -> EVOS shows the 2 min, A is on Standard
+ex = lanes.compute([done("NEW00001", 10, 2)], [proc("AAAA2222", 20)], NOW)
+assert ex["evos"]["seconds"] == 120 and ex["standard"]["state"] == "moved" and ex["standard"]["ref"] == "AA•••••2", ex
 # 100 stuck orders still show exactly one Standard card
 many = [proc(f"X{i:07d}", 70 + i) for i in range(100)]
 assert lanes.compute(rows, many, NOW)["standard"]["ref"] is not None
@@ -52,6 +55,7 @@ assert fin["standard"]["seconds"] == 120
 q = pricing.quote(5.50, 0.50)
 assert q["wallet"] == 5.00 and q["paystack"] == 5.15, q
 assert pricing.quote(24.00, 0)["paystack"] == 24.72
+assert pricing.quote(5.50, 0)["paystack"] == 5.67        # half-up, matches the screen
 assert pricing.quote(0.10, 0)["paystack"] > pricing.quote(0.10, 0)["wallet"]
 w = pricing.wallet_options(5.50, 0.50, 6.00); assert w["can_pay_wallet"] and w["wallet_shortfall"] == 0
 w = pricing.wallet_options(24.00, 0, 6.00); assert not w["can_pay_wallet"] and w["wallet_shortfall"] == 18.0

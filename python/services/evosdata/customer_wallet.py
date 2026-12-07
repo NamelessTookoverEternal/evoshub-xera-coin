@@ -34,6 +34,7 @@ from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel, Field
 
 from utils.rate_limit import limiter
+from services.evosdata import pricing
 
 logger = logging.getLogger("customer_wallet")
 
@@ -112,10 +113,10 @@ def wallet_discount() -> float:
         return 0.10
 
 
-def wallet_price(card_price: float, cost_price: float) -> float:
-    """Wallet price = what Paystack would charge minus the wallet discount, never below cost price."""
-    price = max(_money(card_price - wallet_discount()), _money(cost_price or 0), Decimal("0.01"))
-    return float(min(price, _money(card_price)))      # the wallet is never dearer than Paystack
+def wallet_price(card_price: float, cost_price: float = 0) -> float:
+    """Wallet price = the bundle price with the XERA discount already applied (the cheapest price).
+    Paystack costs this plus the payment-fee surcharge (see pricing.py), so the wallet is always cheaper."""
+    return float(max(_money(card_price), Decimal("0.01")))
 
 
 # ------------------------------------------------------------------ read
@@ -138,6 +139,15 @@ def wallet_me(request: Request, user_id: int):
     }
 
 
+@router.get("/price")
+@limiter.limit("60/minute")
+def public_price(request: Request, network: str, bundle: str):
+    """Public (guests too): what this bundle costs on Paystack, surcharge included. The wallet price needs sign-in (/quote)."""
+    price, cost = _price_row(network, bundle)
+    q = pricing.quote(price)
+    return {"status": "ok", "price": price, "paystack_price": q["paystack"], "surcharge_percent": q["surcharge_percent"]}
+
+
 @router.get("/quote")
 @limiter.limit("60/minute")
 def wallet_quote(request: Request, user_id: int, network: str, bundle: str):
@@ -147,18 +157,21 @@ def wallet_quote(request: Request, user_id: int, network: str, bundle: str):
     price, cost = _price_row(network, bundle)
     balance = _balance(user_id)
     wprice = wallet_price(price, cost)
+    pprice = pricing.quote(wprice)["paystack"]
     out = {
-        "status": "ok", "balance": balance, "price": price, "wallet_price": wprice, "wallet_discount": round(price - wprice, 2),
+        "status": "ok", "balance": balance, "price": price, "wallet_price": wprice, "paystack_price": pprice,
+        "wallet_discount": round(pprice - wprice, 2), "paystack_price_with_xera": None,
         "enough": balance + 1e-9 >= wprice, "shortfall": round(max(wprice - balance, 0), 2),
         "xera": None, "discounted_price": None, "wallet_price_with_xera": None,
         "enough_with_xera": None, "shortfall_with_xera": None,
     }
     try:
-        q = m.xera_discount.quote(_db(), user_id, price)
+        q = m.xera_discount.quote(_db(), user_id, price, network=network.upper(), bundle=bundle)
         if q.get("enabled") and q.get("eligible"):
             final = float(q["final_price"])
             wfinal = wallet_price(final, cost)
             out.update(xera=m.xera_discount.public_quote(q), discounted_price=final, wallet_price_with_xera=wfinal,
+                       paystack_price_with_xera=pricing.quote(wfinal)["paystack"],
                        enough_with_xera=balance + 1e-9 >= wfinal, shortfall_with_xera=round(max(wfinal - balance, 0), 2))
     except Exception as exc:                       # the discount is optional: the full-price answer still stands
         logger.warning("wallet quote: XERA quote unavailable: %s", exc)
@@ -281,7 +294,7 @@ def pay_order(request: Request, data) -> dict:
     held = False
     discount_info = None
     if data.use_xera:
-        q = m.xera_discount.quote(db, user_id, price)
+        q = m.xera_discount.quote(db, user_id, price, network=data.network, bundle=data.bundle)
         if not q["eligible"]:
             raise HTTPException(400, q["message"] or "The XERA discount is not available right now.")
         try:

@@ -3,6 +3,7 @@ import API, { verifyNumber } from "../api";
 import { asset } from "../lib/basePath";
 import { getCachedPrices, subscribePrices, refreshPrices, startAutoRefresh } from "../lib/pricesStore";
 import LaneStrip from "../components/LaneStrip";
+import PayPopup from "../components/PayPopup";
 import { isGhanaPhone, toGhanaPhone, GHANA_ONLY_MSG } from "../lib/ghanaPhone";
 
 export default function Shop({ setPage } = {}) {
@@ -53,12 +54,24 @@ export default function Shop({ setPage } = {}) {
   }, [user_id, network, bundle, bundlePrice]);
 
   const xeraOn = !!(useXera && xeraQuote?.eligible);
-  const payAmount = xeraOn ? Number(xeraQuote.final_price) : Number(bundlePrice);
+
+  // Paystack price (wallet price + payment-fee surcharge) comes from the server so the screen always matches the charge.
+  const [psInfo, setPsInfo] = useState(null);
+  useEffect(() => {
+    setPsInfo(null);
+    if (!network || !bundle) return undefined;
+    let cancelled = false;
+    API.get("/wallet/price", { params: { network, bundle } })
+      .then((res) => { if (!cancelled && res.data?.status === "ok") setPsInfo(res.data); })
+      .catch(() => { /* falls back to the base price below */ });
+    return () => { cancelled = true; };
+  }, [network, bundle, bundlePrice]);
+  // Fallback only (e.g. wallet check failed while XERA is on): half-up rounding, same as the server.
+  const withFee = (x) => Math.round(Number(x) * (1 + Number(psInfo?.surcharge_percent ?? 3) / 100) * 100 + 1e-6) / 100;
 
   // ── Wallet: the "scan". Asks the server if the wallet can pay (with or without the XERA discount). ──
   const [wallet, setWallet] = useState(null);          // server answer for this bundle
   const [walletErr, setWalletErr] = useState("");       // why the wallet could not be checked (shown, never silent)
-  const [payMethod, setPayMethod] = useState("paystack");
   const [shortPopup, setShortPopup] = useState(null);  // { balance, needed } when the wallet can't cover the order
   const [done, setDone] = useState(null);              // wallet order confirmation
 
@@ -83,16 +96,13 @@ export default function Shop({ setPage } = {}) {
     return () => { cancelled = true; };
   }, [user_id, network, bundle, bundlePrice]);
 
+  const payAmount = xeraOn
+    ? Number(wallet?.paystack_price_with_xera ?? withFee(xeraQuote.final_price))   // Paystack price with XERA applied
+    : Number(wallet?.paystack_price ?? psInfo?.paystack_price ?? withFee(bundlePrice));
   const walletAmount = wallet ? Number(xeraOn ? (wallet.wallet_price_with_xera ?? wallet.wallet_price) : wallet.wallet_price) : 0;
   const walletEnough = !!wallet && (xeraOn && wallet.enough_with_xera !== null ? wallet.enough_with_xera : wallet.enough);
   const walletBalance = wallet ? Number(wallet.balance) : 0;
-  const useWallet = payMethod === "wallet" && walletEnough;
-
-  // Pick the wallet automatically when it can pay; fall back to Paystack when it can't.
-  useEffect(() => {
-    setPayMethod(wallet && walletEnough ? "wallet" : "paystack");
-  }, [wallet, walletEnough, xeraOn]);
-
+  const [payPopup, setPayPopup] = useState(false);   // "How do you want to pay?" popup
   useEffect(() => {
     const saved = localStorage.getItem("selectedNetwork");
     if (saved) {
@@ -178,16 +188,23 @@ export default function Shop({ setPage } = {}) {
     await submitOrder();
   };
 
+  // Signed-in customers with a wallet get the popup; guests go straight to Paystack.
   const submitOrder = async () => {
+    setShowVerifyResult(false);
+    if (wallet) { setPayPopup(true); return; }
+    await doSubmit("paystack");
+  };
+
+  const doSubmit = async (method) => {
     try {
-      setShowVerifyResult(false);
+      setPayPopup(false);
       setLoading(true);
 
       const res = await API.post("/orders/create", {
         user_id, network, bundle, phone: toGhanaPhone(phone),
         email: email || "guest@evoshub.com",
         ...(xeraOn ? { use_xera: true } : {}),   // the server works out the price; this only asks for it
-        ...(useWallet ? { pay_with: "wallet" } : {}),
+        ...(method === "wallet" ? { pay_with: "wallet" } : {}),
       });
 
       const data = res.data;
@@ -228,7 +245,6 @@ export default function Shop({ setPage } = {}) {
       if (d && typeof d === "object") {
         if (d.code === "insufficient_wallet") {      // balance moved since the scan: show the same popup
           setShortPopup({ balance: Number(d.balance), needed: Number(d.needed) });
-          setPayMethod("paystack");
           return;
         }
         setError(d.message || "Order failed");
@@ -431,7 +447,7 @@ export default function Shop({ setPage } = {}) {
                       GH₵ {Number(bundlePrice).toFixed(2)}
                     </span>
                   )}
-                  GH₵ {(useWallet ? walletAmount : payAmount).toFixed(2)}
+                  GH₵ {(wallet ? walletAmount : payAmount).toFixed(2)}
                 </span>
               </div>
             </div>
@@ -481,35 +497,6 @@ export default function Shop({ setPage } = {}) {
 
             {!wallet && walletErr && (
               <p style={{ fontSize: 12, opacity: 0.7, margin: "0 0 14px" }}>👛 {walletErr}</p>
-            )}
-
-            {wallet && (
-              <div style={{ marginBottom: 14 }}>
-                <p style={{ ...styles.inputLabel, marginBottom: 8 }}>How do you want to pay?</p>
-                <div style={{ display: "grid", gap: 8 }}>
-                  <button type="button"
-                    onClick={() => walletEnough ? setPayMethod("wallet")
-                      : setShortPopup({ balance: walletBalance, needed: walletAmount })}
-                    style={{ textAlign: "left", padding: "12px 14px", borderRadius: 12, cursor: "pointer",
-                             border: useWallet ? "2px solid #22c55e" : "1px solid rgba(255,255,255,0.12)",
-                             background: useWallet ? "rgba(34,197,94,0.08)" : "rgba(255,255,255,0.03)",
-                             color: "inherit", opacity: walletEnough ? 1 : 0.45, filter: walletEnough ? "none" : "grayscale(1)" }}>
-                    <b>👛 Wallet · GH₵ {walletAmount.toFixed(2)}</b>
-                    <span style={{ display: "block", fontSize: 12, opacity: 0.75 }}>
-                      {walletEnough
-                        ? `Wallet price: GH₵ ${Number(wallet.wallet_discount || 0).toFixed(2)} cheaper · balance GH₵ ${walletBalance.toFixed(2)}`
-                        : `Balance GH₵ ${walletBalance.toFixed(2)} · not enough for this order`}
-                    </span>
-                  </button>
-                  <button type="button" onClick={() => setPayMethod("paystack")}
-                    style={{ textAlign: "left", padding: "12px 14px", borderRadius: 12, cursor: "pointer",
-                             border: !useWallet ? "2px solid #22c55e" : "1px solid rgba(255,255,255,0.12)",
-                             background: !useWallet ? "rgba(34,197,94,0.08)" : "rgba(255,255,255,0.03)", color: "inherit" }}>
-                    <b>💳 Paystack · GH₵ {payAmount.toFixed(2)}</b>
-                    <span style={{ display: "block", fontSize: 12, opacity: 0.75 }}>Mobile money or card</span>
-                  </button>
-                </div>
-              </div>
             )}
 
             <label style={styles.inputLabel}>📱 Recipient Phone Number</label>
@@ -588,16 +575,30 @@ export default function Shop({ setPage } = {}) {
               >
                 {loading
                   ? pendingMsg ? "⏳ Redirecting to payment..." : "⏳ Processing..."
-                  : useWallet
-                    ? `👛 Pay GH₵ ${walletAmount.toFixed(2)} from wallet`
+                  : wallet
+                    ? `Pay · from GH₵ ${walletAmount.toFixed(2)}`
                     : `💳 Pay GH₵ ${payAmount.toFixed(2)} via Paystack`}
               </button>
             )}
 
-            <p style={styles.secureNote}>{useWallet ? "🔒 Paid from your EVOS Data wallet" : "🔒 Secured & encrypted via Paystack"}</p>
+            <p style={styles.secureNote}>{wallet ? "🔒 Choose wallet or Paystack on the next step" : "🔒 Secured & encrypted via Paystack"}</p>
           </div>
         )}
       </div>
+
+      {/* HOW DO YOU WANT TO PAY? */}
+      <PayPopup
+        open={payPopup && !!wallet}
+        onClose={() => setPayPopup(false)}
+        title={`${bundle} ${network}`}
+        discountApplied={xeraOn}
+        walletPrice={walletAmount}
+        paystackPrice={payAmount}
+        balance={walletBalance}
+        onWallet={() => doSubmit("wallet")}
+        onPaystack={() => doSubmit("paystack")}
+        onTopUp={() => { setPayPopup(false); if (setPage) setPage("wallet-topup"); }}
+      />
 
       {/* WALLET TOO LOW POPUP */}
       {shortPopup && (
@@ -614,7 +615,7 @@ export default function Shop({ setPage } = {}) {
                   onClick={() => { setShortPopup(null); setPage("wallet-topup"); }}>Top up wallet</button>
               )}
               <button style={styles.verifyPopupCancelBtn}
-                onClick={() => { setShortPopup(null); setPayMethod("paystack"); }}>Pay with Paystack instead</button>
+                onClick={() => { setShortPopup(null); doSubmit("paystack"); }}>Pay with Paystack instead</button>
             </div>
           </div>
         </div>
