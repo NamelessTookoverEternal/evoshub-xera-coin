@@ -2334,6 +2334,10 @@ async def agent_buy_afa(request: Request, payload: AgentBuyAfaRequest):
 # share a 5/min rate limit, so 429s are expected under load). Safe to repeat:
 # Idempotency-Key = evosdata_ref.
 _afa_retry_running = False
+# An order no provider has accepted yet (no provider reference) is moved on after this long. Orders a provider has
+# already accepted are never re-sent from here, so a slow delivery can't turn into a double delivery.
+STUCK_AFTER_MINUTES = int(os.getenv("STUCK_AFTER_MINUTES", "5"))
+RETRY_SCAN_SECONDS = int(os.getenv("RETRY_SCAN_SECONDS", "180"))
 
 async def retry_stuck_afa():
     global _afa_retry_running
@@ -2489,7 +2493,7 @@ async def retry_stuck_orders():
         try:
             logger.info("RETRY JOB: scanning for stuck orders...")
             now   = utc_now()
-            floor = (now - timedelta(minutes=10)).isoformat()
+            floor = (now - timedelta(minutes=STUCK_AFTER_MINUTES)).isoformat()
 
             stuck = supabase.table("orders") \
                 .select("*") \
@@ -2784,7 +2788,7 @@ async def retry_stuck_orders():
         except Exception as e:
             logger.error("RETRY JOB ERROR: %s", str(e))
 
-        await asyncio.sleep(300)
+        await asyncio.sleep(RETRY_SCAN_SECONDS)
 
 
 # =========================

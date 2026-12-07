@@ -2,6 +2,7 @@ import { useEffect, useState, useRef } from "react";
 import API, { verifyNumber } from "../api";
 import { asset } from "../lib/basePath";
 import { getCachedPrices, subscribePrices, refreshPrices, startAutoRefresh } from "../lib/pricesStore";
+import LaneStrip from "../components/LaneStrip";
 import { isGhanaPhone, toGhanaPhone, GHANA_ONLY_MSG } from "../lib/ghanaPhone";
 
 export default function Shop({ setPage } = {}) {
@@ -332,6 +333,7 @@ export default function Shop({ setPage } = {}) {
         {/* ============ NETWORK + BUNDLE (one screen) ============ */}
         {step < 3 && (
           <div className="sh-pick">
+            <LaneStrip />
             <div className="sh-tabs" role="tablist" aria-label="Network">
               {networks.map((n) => {
                 const disabled = isOutOfStock(n.name);
