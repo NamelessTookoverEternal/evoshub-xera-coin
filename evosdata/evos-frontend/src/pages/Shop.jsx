@@ -1,5 +1,6 @@
 import { useEffect, useState, useRef } from "react";
 import API, { verifyNumber } from "../api";
+import { asset } from "../lib/basePath";
 import { getCachedPrices, subscribePrices, refreshPrices, startAutoRefresh } from "../lib/pricesStore";
 import { isGhanaPhone, toGhanaPhone, GHANA_ONLY_MSG } from "../lib/ghanaPhone";
 
@@ -28,9 +29,13 @@ export default function Shop({ setPage } = {}) {
   // ── XERA discount (hidden unless the server says it is switched on) ──
   const [xeraQuote, setXeraQuote] = useState(null);   // server answer for this bundle
   const [useXera, setUseXera] = useState(false);
+  // "always" = apply to every order automatically; "once" = just this order, ask again next time.
+  const readXeraPref = () => { try { return localStorage.getItem("evos_xera_pref") === "always" ? "always" : "once"; } catch { return "once"; } };
+  const [xeraPref, setXeraPrefState] = useState(readXeraPref);
+  const setXeraPref = (v) => { setXeraPrefState(v); try { localStorage.setItem("evos_xera_pref", v); } catch { /* ignore */ } };
 
   useEffect(() => {
-    setUseXera(false);
+    setUseXera(readXeraPref() === "always");
     setXeraQuote(null);
     if (!user_id || !network || !bundle || !(Number(bundlePrice) > 0)) return undefined;
     let cancelled = false;
@@ -51,12 +56,14 @@ export default function Shop({ setPage } = {}) {
 
   // ── Wallet: the "scan". Asks the server if the wallet can pay (with or without the XERA discount). ──
   const [wallet, setWallet] = useState(null);          // server answer for this bundle
+  const [walletErr, setWalletErr] = useState("");       // why the wallet could not be checked (shown, never silent)
   const [payMethod, setPayMethod] = useState("paystack");
   const [shortPopup, setShortPopup] = useState(null);  // { balance, needed } when the wallet can't cover the order
   const [done, setDone] = useState(null);              // wallet order confirmation
 
   useEffect(() => {
     setWallet(null);
+    setWalletErr("");
     if (!user_id || !network || !bundle || !(Number(bundlePrice) > 0)) return undefined;
     let cancelled = false;
     (async () => {
@@ -66,7 +73,11 @@ export default function Shop({ setPage } = {}) {
           headers: { "X-User-Token": localStorage.getItem("userToken") || "" },
         });
         if (!cancelled && res.data?.status === "ok") setWallet(res.data);
-      } catch { /* no wallet info: Paystack still works */ }
+      } catch (e) {
+        if (cancelled) return;
+        const code = e?.response?.status;
+        setWalletErr(code === 403 ? "Sign in again to use your wallet." : "Wallet could not be checked right now. You can still pay with Paystack.");
+      }
     })();
     return () => { cancelled = true; };
   }, [user_id, network, bundle, bundlePrice]);
@@ -235,16 +246,19 @@ export default function Shop({ setPage } = {}) {
       name: "MTN", label: "MTN", emoji: "🟡", color: "#FFC107",
       bg: "linear-gradient(135deg, rgba(255,193,7,0.18), rgba(255,193,7,0.06))",
       border: "rgba(255,193,7,0.4)", desc: "Ghana's largest network",
+      tile: "#FFCC00", ink: "#16130a", mark: "MTN", logo: "images/mtn.png",
     },
     {
       name: "TELECEL", label: "Telecel", emoji: "🔴", color: "#ef4444",
       bg: "linear-gradient(135deg, rgba(239,68,68,0.18), rgba(239,68,68,0.06))",
       border: "rgba(239,68,68,0.4)", desc: "Formerly Vodafone Ghana",
+      tile: "#FF5A5A", ink: "#ffffff", mark: "t", logo: "images/telecel.png",
     },
     {
       name: "AIRTELTIGO", label: "AirtelTigo", emoji: "🔵", color: "#2dd4bf",
       bg: "linear-gradient(135deg, rgba(45,212,191,0.18), rgba(45,212,191,0.06))",
       border: "rgba(45,212,191,0.4)", desc: "Nationwide coverage",
+      tile: "#4D9AFF", ink: "#ffffff", mark: "at", logo: "images/airteltigo.png",
     },
   ];
 
@@ -258,21 +272,31 @@ export default function Shop({ setPage } = {}) {
 .sh-head p { margin: 6px 0 0; display: flex; gap: 8px; align-items: center; font-size: 13px; color: var(--faint); }
 .sh-head i { font-style: normal; }
 .sh-head .on { color: var(--lime); font-weight: 700; }
-.sh-tabs { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; padding: 5px; border-radius: 16px; background: var(--surface); border: 1px solid var(--line); }
-.sh-tab { min-height: 48px; border: 0; border-radius: 12px; background: transparent; color: var(--muted); font: 700 14px var(--font-display); cursor: pointer; display: flex; flex-direction: column; align-items: center; justify-content: center; }
-.sh-tab small { font-size: 10px; font-weight: 600; color: var(--danger); }
-.sh-tab.on { background: var(--lime); color: #0b1017; }
-.sh-tab:disabled { opacity: .4; cursor: not-allowed; }
+.sh-tabs { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; }
+.sh-tab { position: relative; min-height: 84px; padding: 10px 6px; border: 2px solid transparent; border-radius: 16px; background: var(--tile); color: var(--ink); font: 800 15px var(--font-display); cursor: pointer; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px; transition: transform .12s, box-shadow .12s; }
+.sh-tab .mk { width: 34px; height: 34px; border-radius: 50%; display: grid; place-items: center; background: rgba(255,255,255,.92); color: var(--tile); font: 900 12px var(--font-display); text-transform: lowercase; letter-spacing: -.02em; }
+.sh-tab .mk { position: relative; overflow: hidden; }
+.sh-tab .mk img, .sh-row .top i img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; background: #fff; }
+.sh-tab .mk b { font: inherit; }
+.sh-row .top i { position: relative; overflow: hidden; }
+.sh-tab[data-n="MTN"] .mk { color: #16130a; text-transform: uppercase; font-size: 10px; }
+.sh-tab small { font-size: 10px; font-weight: 700; color: var(--ink); opacity: .85; }
+.sh-tab.on { border-color: #fff; box-shadow: 0 0 0 2px rgba(255,255,255,.35), 0 8px 22px -8px var(--tile); }
+.sh-tab.on::after { content: "✓"; position: absolute; right: 6px; bottom: 6px; width: 20px; height: 20px; border-radius: 50%; background: rgba(255,255,255,.92); color: #111; font-size: 12px; line-height: 20px; }
+.sh-tab:active:not(:disabled) { transform: scale(.97); }
+.sh-tab:disabled { opacity: .4; cursor: not-allowed; filter: grayscale(.6); }
 .sh-hint { margin: 22px 0; text-align: center; font-size: 14px; color: var(--faint); }
-.sh-list { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; margin-top: 14px; }
-@media (max-width: 340px) { .sh-list { grid-template-columns: repeat(2, 1fr); } }
-.sh-row { aspect-ratio: 1 / 1; min-width: 0; display: flex; flex-direction: column; justify-content: center; align-items: center; gap: 6px; padding: 8px; border: 1px solid var(--line); border-radius: 16px; background: var(--surface); color: var(--text); font-family: inherit; cursor: pointer; text-align: center; transition: transform .12s, border-color .12s; }
-.sh-row:hover:not(:disabled) { background: var(--surface-2); border-color: var(--lime); }
+.sh-sub { margin: 18px 0 0; font: 800 17px var(--font-display); }
+.sh-list { display: grid; grid-template-columns: repeat(2, 1fr); gap: 12px; margin-top: 12px; }
+.sh-row { min-width: 0; display: flex; flex-direction: column; align-items: flex-start; gap: 4px; padding: 14px; border: 0; border-radius: 18px; background: var(--tile); color: var(--ink); font-family: inherit; cursor: pointer; text-align: left; transition: transform .12s, filter .12s; }
+.sh-row:hover:not(:disabled) { filter: brightness(1.06); }
 .sh-row:active:not(:disabled) { transform: scale(.97); }
-.sh-row:disabled { opacity: .5; cursor: not-allowed; }
-.sh-size { font: 800 clamp(17px, 5vw, 22px) var(--font-display); }
-.sh-price { font-weight: 800; font-size: 14px; color: var(--lime); }
-.sh-out { font-size: 12px; font-weight: 700; color: var(--danger); }
+.sh-row:disabled { opacity: .5; cursor: not-allowed; filter: grayscale(.7); }
+.sh-row .top { display: flex; align-items: center; gap: 8px; font: 700 14px var(--font-display); opacity: .92; }
+.sh-row .top i { width: 24px; height: 24px; border-radius: 50%; display: grid; place-items: center; background: rgba(255,255,255,.92); color: var(--tile); font: 900 9px var(--font-display); font-style: normal; text-transform: lowercase; }
+.sh-size { font: 900 clamp(22px, 6.5vw, 28px) var(--font-display); margin-top: 6px; }
+.sh-price { font-weight: 800; font-size: 16px; }
+.sh-out { font-size: 12px; font-weight: 800; }
 .sh-note { margin-top: 12px; text-align: center; font-size: 12.5px; color: var(--faint); }
 .sh-tab:focus-visible, .sh-row:focus-visible { outline: 2px solid var(--lime); outline-offset: 2px; }
 `}</style>
@@ -318,9 +342,11 @@ export default function Shop({ setPage } = {}) {
                     aria-selected={network === n.name}
                     disabled={disabled}
                     className={`sh-tab ${network === n.name ? "on" : ""}`}
-                    style={{ "--c": n.color }}
+                    data-n={n.name}
+                    style={{ "--tile": n.tile, "--ink": n.ink }}
                     onClick={() => { setNetwork(n.name); setStep(2); }}
                   >
+                    <span className="mk" aria-hidden="true"><img src={asset(n.logo)} alt="" onError={(e) => { e.currentTarget.style.display = "none"; }} /><b>{n.mark}</b></span>
                     {n.label}
                     {disabled && <small>Out of stock</small>}
                   </button>
@@ -334,7 +360,8 @@ export default function Shop({ setPage } = {}) {
               <p className="sh-hint">{prices.length === 0 ? "Loading bundles…" : "No bundles available for this network."}</p>
             )}
 
-            <div className="sh-list">
+            {network && bundles.length > 0 && <h3 className="sh-sub">Choose a bundle</h3>}
+            <div className="sh-list" style={selectedNetwork ? { "--tile": selectedNetwork.tile, "--ink": selectedNetwork.ink } : undefined}>
               {bundles.map((b, i) => {
                 const soldOut = b.in_stock === false;
                 return (
@@ -348,6 +375,7 @@ export default function Shop({ setPage } = {}) {
                       setStep(3);
                     }}
                   >
+                    <span className="top"><i aria-hidden="true"><img src={asset(selectedNetwork?.logo)} alt="" onError={(e) => { e.currentTarget.style.display = "none"; }} /></i>{selectedNetwork?.label}</span>
                     <span className="sh-size">{b.bundle}</span>
                     {soldOut ? <span className="sh-out">Out of stock</span> : <span className="sh-price">GH₵ {Number(b.price).toFixed(2)}</span>}
                   </button>
@@ -407,28 +435,51 @@ export default function Shop({ setPage } = {}) {
             </div>
 
             {xeraQuote && (xeraQuote.eligible ? (
-              <label style={{ display: "flex", gap: 10, alignItems: "flex-start", cursor: "pointer",
-                              padding: "10px 12px", marginBottom: 14, borderRadius: 10,
-                              border: "1px solid rgba(255,176,32,0.35)", background: "rgba(255,176,32,0.06)" }}>
-                <input type="checkbox" checked={useXera} onChange={(e) => setUseXera(e.target.checked)}
-                       style={{ marginTop: 3 }} />
-                <span style={{ fontSize: 13, lineHeight: 1.45 }}>
-                  Use <b>{Number(xeraQuote.xera_amount)} XERA</b> for <b>GH₵ {Number(xeraQuote.discount_ghs).toFixed(2)} off</b>
-                  {" "}(pay GH₵ {Number(xeraQuote.final_price).toFixed(2)}).
-                  <span style={{ display: "block", opacity: 0.6, fontSize: 11.5 }}>
-                    Promotional discount. Your XERA balance: {Number(xeraQuote.spendable)}.
-                    {" "}Complete your payment within {Number(xeraQuote.hold_minutes) || 60} minutes.
-                  </span>
-                  {xeraQuote.verified === false && Number(xeraQuote.xera_if_verified) < Number(xeraQuote.xera_amount) && (
-                    <span style={{ display: "block", opacity: 0.8, fontSize: 11.5, marginTop: 2 }}>
-                      Verify your identity in the XERA app to pay only {Number(xeraQuote.xera_if_verified)} XERA.
+              <div style={{ padding: "12px", marginBottom: 14, borderRadius: 12,
+                            border: "1px solid rgba(34,197,94,0.35)", background: "rgba(34,197,94,0.06)" }}>
+                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 10 }}>
+                  <div style={{ fontSize: 13, lineHeight: 1.4 }}>
+                    <b>XERA discount</b>
+                    <span style={{ display: "block", opacity: 0.75, fontSize: 12 }}>
+                      {Number(xeraQuote.xera_amount)} XERA → GH₵ {Number(xeraQuote.discount_ghs).toFixed(2)} off (pay GH₵ {Number(xeraQuote.final_price).toFixed(2)})
                     </span>
-                  )}
+                  </div>
+                  <button type="button" role="switch" aria-checked={useXera} aria-label="Use XERA discount"
+                          onClick={() => setUseXera(!useXera)}
+                          style={{ flex: "0 0 auto", width: 48, height: 28, borderRadius: 99, border: "none", cursor: "pointer",
+                                   position: "relative", background: useXera ? "#22c55e" : "rgba(255,255,255,0.18)", transition: "background .15s" }}>
+                    <span style={{ position: "absolute", top: 3, left: useXera ? 23 : 3, width: 22, height: 22, borderRadius: "50%",
+                                   background: "#fff", transition: "left .15s" }} />
+                  </button>
+                </div>
+                {useXera && (
+                  <div style={{ display: "flex", gap: 8, marginTop: 10 }}>
+                    {[["always", "✓ Every order", "Apply automatically"], ["once", "Just this one", "Ask me next time"]].map(([v, t, d]) => (
+                      <button key={v} type="button" onClick={() => setXeraPref(v)}
+                              style={{ flex: 1, textAlign: "left", padding: "9px 10px", borderRadius: 10, cursor: "pointer", fontSize: 12,
+                                       color: "inherit", background: xeraPref === v ? "rgba(34,197,94,0.14)" : "transparent",
+                                       border: `1.5px solid ${xeraPref === v ? "#22c55e" : "rgba(255,255,255,0.14)"}` }}>
+                        <b>{t}</b><span style={{ display: "block", opacity: 0.65 }}>{d}</span>
+                      </button>
+                    ))}
+                  </div>
+                )}
+                <span style={{ display: "block", opacity: 0.6, fontSize: 11.5, marginTop: 8 }}>
+                  Promotional discount. Your XERA balance: {Number(xeraQuote.spendable)}. Complete payment within {Number(xeraQuote.hold_minutes) || 60} minutes.
                 </span>
-              </label>
+                {xeraQuote.verified === false && Number(xeraQuote.xera_if_verified) < Number(xeraQuote.xera_amount) && (
+                  <span style={{ display: "block", opacity: 0.8, fontSize: 11.5, marginTop: 2 }}>
+                    Verify your identity in the XERA app to pay only {Number(xeraQuote.xera_if_verified)} XERA.
+                  </span>
+                )}
+              </div>
             ) : (xeraQuote.message && xeraQuote.reason !== "disabled" && xeraQuote.reason !== "no_discount") ? (
               <p style={{ fontSize: 12, opacity: 0.65, margin: "0 0 14px" }}>🪙 {xeraQuote.message}</p>
             ) : null)}
+
+            {!wallet && walletErr && (
+              <p style={{ fontSize: 12, opacity: 0.7, margin: "0 0 14px" }}>👛 {walletErr}</p>
+            )}
 
             {wallet && (
               <div style={{ marginBottom: 14 }}>

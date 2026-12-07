@@ -80,11 +80,28 @@ def _label(tx: dict) -> str:
     return (tx.get("note") or ("Money in" if tx.get("type") == "credit" else "Money out"))[:60]
 
 
+def _first_row(table: str, cols: str, network: str, bundle: str):
+    """One row for this network + bundle. Network is matched case-insensitively (prices store 'MTN', links may say 'mtn')."""
+    try:
+        rows = _db().table(table).select(cols).ilike("network", str(network)).eq("bundle", str(bundle)).limit(1).execute().data or []
+        return rows[0] if rows else None
+    except Exception as exc:
+        logger.warning("wallet: %s lookup failed (%s)", table, exc)
+        return None
+
+
 def _price_row(network: str, bundle: str):
-    rows = _db().table("prices").select("price, cost_price").eq("network", network).eq("bundle", bundle).limit(1).execute().data or []
-    if not rows:
+    """(card price, cost floor). The price comes from `prices`; the floor from the agent base price, else DataMart's real cost."""
+    row = _first_row("prices", "price", network, bundle)
+    if not row:
         raise HTTPException(400, "Invalid bundle")
-    return float(rows[0]["price"]), float(rows[0].get("cost_price") or 0)
+    cost = 0.0
+    for table, col in (("base_prices", "cost_price"), ("data_bundle_costs", "cost")):
+        r = _first_row(table, col, network, bundle)
+        if r and r.get(col):
+            cost = float(r[col])
+            break
+    return float(row["price"]), cost
 
 
 def wallet_discount() -> float:
@@ -97,7 +114,8 @@ def wallet_discount() -> float:
 
 def wallet_price(card_price: float, cost_price: float) -> float:
     """Wallet price = what Paystack would charge minus the wallet discount, never below cost price."""
-    return float(max(_money(card_price - wallet_discount()), _money(cost_price or 0), Decimal("0.01")))
+    price = max(_money(card_price - wallet_discount()), _money(cost_price or 0), Decimal("0.01"))
+    return float(min(price, _money(card_price)))      # the wallet is never dearer than Paystack
 
 
 # ------------------------------------------------------------------ read
