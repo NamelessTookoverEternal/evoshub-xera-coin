@@ -4,6 +4,7 @@ Customer wallet for EVOS Data (deposit-only) + paying a data order from it.
 Mounted with the other EVOS Data modules (see routes/evosdata.py). Endpoints (X-User-Token required):
     GET  /wallet/me?user_id=                       balance, recent activity, whether this user is an agent
     GET  /wallet/quote?user_id=&network=&bundle=   "is my balance enough?" with and without the XERA discount
+    GET  /wallet/topup-quote?amount=               credit / fee / total for a top-up
     POST /wallet/deposit/initiate   {user_id, amount}   Paystack top-up (the fee is worked out HERE, not in the browser)
     POST /wallet/deposit/verify     {reference}         confirm a top-up and credit it once
 
@@ -180,6 +181,17 @@ def wallet_quote(request: Request, user_id: int, network: str, bundle: str):
 
 # ------------------------------------------------------------------ top-up
 
+@router.get("/topup-quote")
+@limiter.limit("60/minute")
+def topup_quote(request: Request, amount: float):
+    """What a top-up costs: the wallet is credited `credit`, the customer pays `total` on Paystack."""
+    if not (MIN_TOPUP <= amount <= MAX_TOPUP):
+        raise HTTPException(400, f"Amount must be between GH₵ {MIN_TOPUP:.0f} and GH₵ {MAX_TOPUP:.0f}")
+    credit = float(_money(amount))
+    q = pricing.quote(credit)
+    return {"status": "ok", "credit": credit, "fee": q["fee"], "total": q["paystack"], "surcharge_percent": q["surcharge_percent"]}
+
+
 class TopUpRequest(BaseModel):
     user_id: int
     amount: float = Field(ge=MIN_TOPUP, le=MAX_TOPUP)
@@ -191,8 +203,9 @@ def deposit_initiate(request: Request, payload: TopUpRequest):
     m = _m()
     m.require_user(request, payload.user_id)
     amount = float(_money(payload.amount))
-    fee = 0.0                                       # top-ups carry no extra fee: you load X, the wallet gets X
-    total = amount
+    q = pricing.quote(amount)                       # Paystack costs more than the wallet: load 5.00 -> pay 5.15, wallet gets 5.00
+    fee = q["fee"]
+    total = q["paystack"]
 
     users = _db().table("users").select("email").eq("id", payload.user_id).limit(1).execute().data or []
     if not users:

@@ -3,7 +3,7 @@ import { userApi, errorText } from "../lib/userApi";
 
 const QUICK = [10, 20, 50, 100, 200, 500];
 
-// Load money into the customer wallet. No fee on top: you pay what you load.
+// Load money into the customer wallet. Paystack adds a small payment fee (3%): load 5.00 -> pay 5.15, wallet gets 5.00.
 export default function WalletTopUp({ user, setPage }) {
   const [amount, setAmount] = useState("");
   const [balance, setBalance] = useState(null);
@@ -22,6 +22,22 @@ export default function WalletTopUp({ user, setPage }) {
 
   const n = parseFloat(amount) || 0;
   const valid = n >= 1 && n <= 5000;
+
+  // The server works out the fee; the local sum (3%, half-up) only shows until its answer arrives.
+  const [q, setQ] = useState(null);
+  const localFee = Math.round(n * 0.03 * 100 + 1e-6) / 100;
+  useEffect(() => {
+    setQ(null);
+    if (!valid) return undefined;
+    let cancelled = false;
+    const t = setTimeout(async () => {
+      const r = await userApi(user, `/wallet/topup-quote?amount=${n}`);
+      if (!cancelled && r.ok && r.data?.status === "ok") setQ(r.data);
+    }, 250);
+    return () => { cancelled = true; clearTimeout(t); };
+  }, [n, valid]);   // eslint-disable-line react-hooks/exhaustive-deps
+  const fee = q ? Number(q.fee) : localFee;
+  const total = q ? Number(q.total) : Math.round((n + localFee) * 100) / 100;
 
   const go = async () => {
     if (!valid || busy) return;
@@ -42,7 +58,7 @@ export default function WalletTopUp({ user, setPage }) {
         onClick={() => setPage("dashboard")}>← Back</button>
       <h2 style={{ margin: "0 0 4px" }}>Top up wallet</h2>
       <p style={{ opacity: 0.7, fontSize: 13, margin: "0 0 14px" }}>
-        {balance === null ? "…" : `Balance: GH₵ ${balance.toFixed(2)}`} · Wallet orders are cheaper than paying directly. No top-up fee.
+        {balance === null ? "…" : `Balance: GH₵ ${balance.toFixed(2)}`} · Wallet orders are cheaper than paying by Paystack each time.
       </p>
 
       <div style={{ display: "grid", gridTemplateColumns: "repeat(3,1fr)", gap: 8, marginBottom: 12 }}>
@@ -61,16 +77,19 @@ export default function WalletTopUp({ user, setPage }) {
                  border: "1px solid rgba(255,255,255,0.14)", background: "rgba(255,255,255,0.04)", color: "inherit" }} />
 
       {valid && (
-        <p style={{ fontSize: 13, opacity: 0.8, margin: "0 0 12px" }}>
-          You pay <b>GH₵ {n.toFixed(2)}</b> and the wallet gets <b>GH₵ {n.toFixed(2)}</b>.
-        </p>
+        <div style={{ padding: "10px 12px", borderRadius: 12, marginBottom: 12, fontSize: 13,
+                      border: "1px solid rgba(255,255,255,0.14)", background: "rgba(255,255,255,0.04)" }}>
+          <div style={{ display: "flex", justifyContent: "space-between", padding: "4px 0" }}><span style={{ opacity: 0.7 }}>Wallet receives</span><b>GH₵ {n.toFixed(2)}</b></div>
+          <div style={{ display: "flex", justifyContent: "space-between", padding: "4px 0" }}><span style={{ opacity: 0.7 }}>Payment fee ({Number(q?.surcharge_percent ?? 3)}%)</span><span>+ GH₵ {fee.toFixed(2)}</span></div>
+          <div style={{ display: "flex", justifyContent: "space-between", padding: "4px 0", fontSize: 15 }}><span>You pay</span><b>GH₵ {total.toFixed(2)}</b></div>
+        </div>
       )}
       {error && <p style={{ color: "#ff4d6a", fontSize: 13 }}>{error}</p>}
 
       <button onClick={go} disabled={!valid || busy}
         style={{ width: "100%", padding: 15, borderRadius: 14, border: "none", fontWeight: 900, fontSize: 15, color: "#fff",
                  background: "linear-gradient(135deg,#22c55e,#16a34a)", opacity: !valid || busy ? 0.5 : 1, cursor: valid && !busy ? "pointer" : "not-allowed" }}>
-        {busy ? "⏳ Opening Paystack…" : valid ? `💳 Pay GH₵ ${n.toFixed(2)} via Paystack` : "Enter an amount"}
+        {busy ? "⏳ Opening Paystack…" : valid ? `💳 Pay GH₵ ${total.toFixed(2)} via Paystack` : "Enter an amount"}
       </button>
       <p style={{ textAlign: "center", fontSize: 12, opacity: 0.55, marginTop: 10 }}>
         Deposit only: wallet money can be spent on data but cannot be withdrawn.
