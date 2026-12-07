@@ -64,14 +64,14 @@ def compute(rows: list, now: datetime) -> dict:
         created, finished = _ts(r.get("created_at")), _ts(r.get("delivered_at"))
         if not (created and finished) or finished < created:
             continue
-        done.append((int((finished - created).total_seconds()), finished, r))
+        done.append((int((finished - created).total_seconds()), finished, r, created))
 
     def lane(item):
         if not item:
-            return {"state": "idle", "seconds": None, "ref": None, "delivered_at": None}
-        secs, finished, r = item
+            return {"state": "idle", "seconds": None, "ref": None, "placed_at": None, "delivered_at": None}
+        secs, finished, r, created = item
         return {"state": "slow" if secs > SLOW_DELIVERY_SECONDS else "ok", "seconds": secs,
-                "ref": _mask(r), "delivered_at": finished.isoformat()}
+                "ref": _mask(r), "placed_at": created.isoformat(), "delivered_at": finished.isoformat()}
 
     fastest = min(done, key=lambda x: x[0]) if done else None
     slowest = max(done, key=lambda x: x[0]) if done else None

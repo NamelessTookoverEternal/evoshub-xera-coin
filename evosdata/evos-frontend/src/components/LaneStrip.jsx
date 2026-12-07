@@ -25,9 +25,16 @@ function Lane({ name, accent, lane }) {
           {idle ? "—" : slow ? `slow · ${fmt(lane.seconds)}` : fmt(lane.seconds)}
         </span>
       </div>
-      <div style={{ opacity: 0.6, fontFamily: "ui-monospace, Menlo, monospace", fontSize: 10.5, marginTop: 1,
-                    whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
-        {lane.ref ? `${lane.ref} · ${clock(lane.delivered_at)}` : "latest delivery will show here"}
+      <div style={{ opacity: 0.7, fontSize: 10.5, marginTop: 2, lineHeight: 1.45, whiteSpace: "nowrap" }}>
+        {lane.ref ? (
+          <>
+            <div style={{ display: "flex", justifyContent: "space-between", gap: 6 }}>
+              <span>Placed {clock(lane.placed_at)}</span>
+              <span style={{ fontFamily: "ui-monospace, Menlo, monospace", opacity: 0.85 }}>{lane.ref}</span>
+            </div>
+            <div>Delivered {clock(lane.delivered_at)}</div>
+          </>
+        ) : <><div>Placed …</div><div>Delivered …</div></>}
       </div>
     </div>
   );
