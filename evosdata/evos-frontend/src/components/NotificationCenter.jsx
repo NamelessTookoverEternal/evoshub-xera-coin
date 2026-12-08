@@ -9,6 +9,8 @@ import { IS_HUB_MOUNT } from "../lib/basePath";
 const XERA_URL = IS_HUB_MOUNT ? "/xera" : "https://evoshub.xyz/xera";
 const READ_KEY = "evosNcRead";
 const MUTE_KEY = "evosNcMute";
+const POS_KEY = "evosNcPos";
+const GONE_KEY = "evosNcDeleted";
 const HIDE_ON = new Set(["store", "login", "register", "forgot-password"]);
 
 const ls = {
@@ -17,6 +19,8 @@ const ls = {
 };
 const readSet = () => { try { return new Set(JSON.parse(ls.get(READ_KEY) || "[]")); } catch { return new Set(); } };
 const saveSet = (s) => ls.set(READ_KEY, JSON.stringify([...s].slice(-300)));
+const goneSet = () => { try { return new Set(JSON.parse(ls.get(GONE_KEY) || "[]")); } catch { return new Set(); } };
+const saveGone = (s) => ls.set(GONE_KEY, JSON.stringify([...s].slice(-500)));
 const money = (n) => `GH₵ ${Number(n || 0).toFixed(2)}`;
 const ago = (iso) => {
   const m = Math.max(0, Math.round((Date.now() - new Date(iso).getTime()) / 60000));
@@ -48,8 +52,36 @@ export default function NotificationCenter({ user, page, setPage, inst }) {
   const [canSpin, setCanSpin] = useState(false);
   const [joined, setJoined] = useState(() => ls.get("evosCommunityJoined") === "1");
   const [read, setRead] = useState(readSet);
+  const [gone, setGone] = useState(goneSet);   // notifications this user deleted (remembered on this device)
   const [muted, setMuted] = useState(() => ls.get(MUTE_KEY) === "1");
   const seenOrders = useRef(null);
+  // draggable bell: position {x,y} in px (top-left of the 56px bell), remembered on this device
+  const SIZE = 56;
+  const clampPos = (x, y) => ({ x: Math.min(Math.max(4, x), window.innerWidth - SIZE - 4), y: Math.min(Math.max(4, y), window.innerHeight - SIZE - 4) });
+  const [pos, setPos] = useState(() => { try { const p = JSON.parse(ls.get(POS_KEY) || "null"); return p && isFinite(p.x) && isFinite(p.y) ? p : null; } catch { return null; } });
+  const drag = useRef(null);
+  const justDragged = useRef(false);
+  useEffect(() => {
+    const fix = () => setPos((p) => (p ? clampPos(p.x, p.y) : p));
+    window.addEventListener("resize", fix);
+    return () => window.removeEventListener("resize", fix);
+  }, []);
+  const onDown = (e) => {
+    const r = e.currentTarget.getBoundingClientRect();
+    drag.current = { px: e.clientX, py: e.clientY, x: r.left, y: r.top, moved: false };
+    try { e.currentTarget.setPointerCapture(e.pointerId); } catch { /* ignore */ }
+  };
+  const onMove = (e) => {
+    const d = drag.current; if (!d) return;
+    const dx = e.clientX - d.px, dy = e.clientY - d.py;
+    if (!d.moved && Math.hypot(dx, dy) < 6) return;
+    d.moved = true;
+    setPos(clampPos(d.x + dx, d.y + dy));
+  };
+  const onUp = () => {
+    const d = drag.current; drag.current = null;
+    if (d?.moved) { justDragged.current = true; setTimeout(() => { justDragged.current = false; }, 0); setPos((p) => { if (p) ls.set(POS_KEY, JSON.stringify(p)); return p; }); }
+  };
 
   const userId = (() => {
     try { return user?.id || localStorage.getItem("user_id") || JSON.parse(localStorage.getItem("user") || "{}")?.id || null; }
@@ -108,12 +140,14 @@ export default function NotificationCenter({ user, page, setPage, inst }) {
     out.push({ id: "xera-live", ico: "⛏️", title: "XERA is live", lines: ["Mine and claim XERA every day in the XERA app."], actions: [{ t: "Open XERA", primary: true, run: () => { window.location.href = XERA_URL; } }] });
     const installed = ls.get("evosInstalled") === "1";
     if (inst && !inst.standalone && !installed && (inst.native || inst.ios)) out.push({ id: "install", ico: "📲", title: "Install the EVOS Data app", lines: ["Faster access from your home screen."], actions: [{ t: "Install", primary: true, run: () => inst.install() }], sticky: true });
-    return out.sort((a, b) => (b.at ? new Date(b.at).getTime() : 0) - (a.at ? new Date(a.at).getTime() : 0));
-  }, [orders, canSpin, joined, inst, today, setPage]);
+    return out.filter((i) => !gone.has(i.id)).sort((a, b) => (b.at ? new Date(b.at).getTime() : 0) - (a.at ? new Date(a.at).getTime() : 0));
+  }, [orders, canSpin, joined, inst, today, setPage, gone]);
 
   const unread = items.filter((i) => !read.has(i.id)).length;
+  const removeItems = (ids) => { const s = new Set(gone); ids.forEach((id) => s.add(id)); saveGone(s); setGone(s); };
 
   const toggle = () => {
+    if (justDragged.current) return;
     const next = !open;
     setOpen(next);
     if (next) { const s = new Set(read); items.forEach((i) => s.add(i.id)); saveSet(s); setTimeout(() => setRead(s), 600); }
@@ -137,17 +171,29 @@ export default function NotificationCenter({ user, page, setPage, inst }) {
         .nc-a button{padding:8px 12px;border-radius:10px;border:1px solid rgba(255,255,255,.18);background:transparent;color:#fff;font-weight:700;font-size:12.5px;cursor:pointer}
         .nc-a button.p{background:#2563eb;border-color:#2563eb}
         .nc-new{width:8px;height:8px;border-radius:50%;background:#ef4444;margin-top:7px;flex:none}
+        .nc-i{position:relative;padding-right:40px}
+        .nc-x{position:absolute;top:9px;right:9px;width:26px;height:26px;border-radius:50%;border:0;background:rgba(255,255,255,.08);color:#cbd5e1;font-size:12px;cursor:pointer;padding:0}
+        .nc-x:hover{background:rgba(239,68,68,.35);color:#fff}
         .nc-empty{padding:28px 14px;text-align:center;color:#9fb0c6;font-size:13px}`}</style>
-      <button className="nc-fab" onClick={toggle} aria-label={`Notifications${unread ? `, ${unread} new` : ""}`}>
+      <button className="nc-fab" onClick={toggle} onPointerDown={onDown} onPointerMove={onMove} onPointerUp={onUp} onPointerCancel={onUp}
+        style={pos ? { left: pos.x, top: pos.y, right: "auto", bottom: "auto", touchAction: "none", cursor: "grab" } : { touchAction: "none", cursor: "grab" }} aria-label={`Notifications${unread ? `, ${unread} new` : ""}`}>
         🔔{unread > 0 && <span className="n">{unread > 9 ? "9+" : unread}</span>}
       </button>
       {open && (
         <>
           <div className="nc-scrim" onClick={() => setOpen(false)} />
-          <div className="nc-panel" role="dialog" aria-label="Notifications">
+          <div className="nc-panel" role="dialog" aria-label="Notifications" style={pos ? {
+              bottom: pos.y > window.innerHeight / 2 ? window.innerHeight - pos.y + 8 : "auto",
+              top: pos.y > window.innerHeight / 2 ? "auto" : pos.y + SIZE + 8,
+              maxHeight: Math.max(200, (pos.y > window.innerHeight / 2 ? pos.y : window.innerHeight - pos.y - SIZE) - 24),
+              marginLeft: pos.x > window.innerWidth / 2 ? "auto" : 0, marginRight: pos.x > window.innerWidth / 2 ? 0 : "auto",
+            } : undefined}>
             <div className="nc-h">
               <span>Notifications</span>
+              <span style={{ display: "flex", gap: 6 }}>
+              {items.length > 0 && <button onClick={() => removeItems(items.map((i) => i.id))}>🗑 Clear all</button>}
               <button onClick={() => { const m = !muted; setMuted(m); ls.set(MUTE_KEY, m ? "1" : "0"); if (!m) chime(); }}>{muted ? "🔇 Sound off" : "🔊 Sound on"}</button>
+              </span>
             </div>
             {items.length === 0 && <div className="nc-empty">You're all caught up.</div>}
             {items.map((i) => (
@@ -159,6 +205,7 @@ export default function NotificationCenter({ user, page, setPage, inst }) {
                   <div className="nc-a">{i.actions.map((a) => <button key={a.t} className={a.primary ? "p" : ""} onClick={() => { setOpen(false); a.run(); }}>{a.t}</button>)}</div>
                 </div>
                 {!read.has(i.id) && <span className="nc-new" />}
+                <button className="nc-x" type="button" aria-label="Delete notification" title="Delete" onClick={() => removeItems([i.id])}>✕</button>
               </div>
             ))}
           </div>

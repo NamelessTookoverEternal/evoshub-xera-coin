@@ -18,6 +18,11 @@ Endpoints (Bearer XERA token), mounted at /api/xera/notify:
     POST /unsubscribe     {endpoint}
     GET  /list            latest 30 + unread count
     POST /read            mark everything read
+    POST /delete          {id}   remove one notification from the bell
+    POST /clear           remove all of them
+
+Deleting is a "soft" delete (deleted_at): the row stays so the watcher's dedupe key still blocks the same event from
+coming back after the user removed it. Needs supabase/migrations/20261208_notifications_delete_v2.sql.
 """
 from __future__ import annotations
 
@@ -149,10 +154,19 @@ def unsubscribe(data: UnsubBody, authorization: str = Header(default="")):
 @router.get("/list")
 def list_notifications(authorization: str = Header(default="")):
     uid = _uid(authorization)
-    rows = supabase.table("notifications").select("id,kind,title,body,url,created_at,read_at") \
-        .eq("user_id", uid).order("id", desc=True).limit(30).execute().data or []
-    unread = supabase.table("notifications").select("id", count="exact").eq("user_id", uid).is_("read_at", "null").execute()
-    return {"status": "ok", "items": rows, "unread": unread.count or 0}
+
+    def _q(with_filter: bool):
+        q = supabase.table("notifications").select("id,kind,title,body,url,created_at,read_at").eq("user_id", uid)
+        c = supabase.table("notifications").select("id", count="exact").eq("user_id", uid).is_("read_at", "null")
+        if with_filter:
+            q, c = q.is_("deleted_at", "null"), c.is_("deleted_at", "null")
+        return q.order("id", desc=True).limit(30).execute().data or [], c.execute().count or 0
+
+    try:
+        rows, unread = _q(True)
+    except Exception:          # deleted_at column not added yet: the bell keeps working, delete just waits for the SQL
+        rows, unread = _q(False)
+    return {"status": "ok", "items": rows, "unread": unread}
 
 
 @router.post("/read")
@@ -160,6 +174,34 @@ def mark_read(authorization: str = Header(default="")):
     uid = _uid(authorization)
     supabase.table("notifications").update({"read_at": datetime.now(timezone.utc).isoformat()}) \
         .eq("user_id", uid).is_("read_at", "null").execute()
+    return {"status": "ok"}
+
+
+class DeleteBody(BaseModel):
+    id: int
+
+
+def _soft_delete(uid: int, nid: int | None) -> None:
+    now = datetime.now(timezone.utc).isoformat()
+    q = supabase.table("notifications").update({"deleted_at": now, "read_at": now}).eq("user_id", uid).is_("deleted_at", "null")
+    if nid is not None:
+        q = q.eq("id", nid)
+    try:
+        q.execute()
+    except Exception as e:
+        logger.warning("notification delete failed: %s", e)
+        raise HTTPException(status_code=500, detail="Could not delete right now. Please try again.")
+
+
+@router.post("/delete")
+def delete_one(data: DeleteBody, authorization: str = Header(default="")):
+    _soft_delete(_uid(authorization), data.id)
+    return {"status": "ok"}
+
+
+@router.post("/clear")
+def clear_all(authorization: str = Header(default="")):
+    _soft_delete(_uid(authorization), None)
     return {"status": "ok"}
 
 
