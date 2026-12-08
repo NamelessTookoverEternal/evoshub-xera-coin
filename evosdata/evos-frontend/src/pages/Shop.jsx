@@ -156,6 +156,7 @@ export default function Shop({ setPage } = {}) {
     try {
       const res = await verifyNumber(num, network); // 7s timeout, see api.js
       setVerifyInfo(res.data);
+      if (res.data?.known_number) return res.data;   // delivered to this number before: no popup, straight to payment
       // Keep the result up until the user acts on it (Proceed/Cancel) —
       // this is no longer a passive toast, it's the gate before payment.
       setShowVerifyResult(true);
@@ -195,11 +196,11 @@ export default function Shop({ setPage } = {}) {
     // button, so the user always sees the status before paying instead of
     // it silently deciding for them.
     if (network === "MTN") {
-      await checkNumber(phone);
-      return;
+      const info = await checkNumber(phone);
+      if (!info?.known_number) return;      // new number: the popup shows its result first. Known number: carry on to payment.
     }
 
-    // Other networks: no DataMart check exists, go straight to payment.
+    // Other networks and known MTN numbers: no check needed, go straight to payment.
     await submitOrder();
   };
 

@@ -1,0 +1,56 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+  <meta name="robots" content="noindex, nofollow">
+  <meta name="theme-color" content="#0b2a1f">
+  <title>EVOLUTION 1: THE RUNNER (portrait)</title>
+  <link rel="stylesheet" href="/games/evolution-1-lanes/style.css">
+<script src="/product-gate.js" data-product="games" defer></script>
+</head>
+<body>
+  <div id="app">
+    <canvas id="gl" aria-hidden="true"></canvas>
+    <canvas id="game" aria-label="EVOLUTION 1: THE RUNNER game"></canvas>
+
+    <button id="hook-btn" type="button" aria-label="Fire grappling gun">GRAPPLE</button>
+    <button id="pause-btn" type="button" aria-label="Pause" hidden>&#10074;&#10074;</button>
+
+    <div id="overlay" class="overlay" role="dialog" aria-live="polite">
+      <div class="panel">
+        <svg class="mark" viewBox="0 0 64 64" aria-hidden="true"><defs><linearGradient id="mk" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#7cf6ff"/><stop offset="1" stop-color="#ffc45a"/></linearGradient></defs><path d="M32 4l24 14v28L32 60 8 46V18z" fill="rgba(4,16,30,.8)" stroke="url(#mk)" stroke-width="3"/><path d="M22 24h20M22 32h14M22 40h20" stroke="url(#mk)" stroke-width="4" stroke-linecap="round"/></svg>
+        <p class="eyebrow">EVOXERA TECHNOLOGY</p>
+        <h1 id="ov-title">EVOLUTION 1<br><span>THE RUNNER</span></h1>
+        <div class="zones" id="ov-zones"><span>JUNGLE</span><span>TEMPLE</span><span>LAB</span></div>
+        <p id="ov-text" class="text">A laboratory fell from the sky and became a temple in the jungle. Run toward it.</p>
+        <p id="ov-stats" class="stats" hidden></p>
+        <button id="ov-btn" class="btn" type="button">START</button>
+        <button id="store-open" class="btn2" type="button">STORE <span id="wallet-mini"></span></button>
+        <ul id="ov-help" class="help">
+          <li><b>Swipe &larr; &rarr;</b> change lane</li>
+          <li><b>Swipe &uarr;</b> jump &nbsp; <b>Swipe &darr;</b> slide</li>
+          <li><b>Tap / GRAPPLE</b> fire the wrist launcher to swing over chasms &amp; pull up ledges</li>
+          <li class="kbd">Keyboard: arrows / WASD, Space = jump, X = hook</li>
+        </ul>
+      </div>
+    </div>
+
+    <div id="store" class="overlay" role="dialog" aria-label="Store" hidden>
+      <div class="panel store-panel">
+        <p class="eyebrow">EVOLUTION 1 &middot; STORE</p>
+        <div class="st-top"><canvas id="st-prev" width="150" height="190" aria-hidden="true"></canvas>
+          <div><div class="st-wallet"><img src="/games/evolution-1-lanes/xera-coin.png" alt="" width="26" height="26"> <b id="st-coins">0</b></div>
+          <p class="st-note">Earn coins on runs. Coins are saved on this device.</p></div></div>
+        <div id="st-list"></div>
+        <button id="store-close" class="btn" type="button">BACK</button>
+      </div>
+    </div>
+  </div>
+
+  <script src="/games/evolution-1-lanes/core.js"></script>
+  <script src="/games/evolution-1-lanes/main.js"></script>
+  <!-- optional real-3D renderer; does nothing (2D stays) if WebGL is missing or ?mode=2d -->
+  <script type="module" src="/games/evolution-1-lanes/render3d.js"></script>
+</body>
+</html>

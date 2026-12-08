@@ -196,6 +196,7 @@ function ConfirmModal({ selected, networkLabel, networkCfg, onClose, onConfirm, 
       clearTimeout(t);
       const data = await res.json();
       setVerifyInfo(data);
+      if (data?.known_number) return data;   // delivered to this number before: no popup
       // Keep the result up until the user acts on it (Proceed/Cancel) —
       // this is no longer a passive toast, it's the gate before payment.
       setShowVerifyResult(true);
@@ -228,8 +229,8 @@ function ConfirmModal({ selected, networkLabel, networkCfg, onClose, onConfirm, 
   // since DataMart's check only exists for MTN.
   const handlePayClick = async () => {
     if (network === "MTN") {
-      await checkNumber(phone);
-      return;
+      const info = await checkNumber(phone);
+      if (!info?.known_number) return;      // new number: popup first. Known number: straight through.
     }
     onConfirm(toGhanaPhone(phone));
   };

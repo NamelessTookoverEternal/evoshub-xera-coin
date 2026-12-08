@@ -35,7 +35,7 @@ async function patch(key, body) {
 function card(p) {
   const c = el('div', 'dx-card dx-panel')
   const head = el('div', 'dx-panel-head')
-  head.append(el('h2', 'dx-panel-title', p.label), el('span', 'dx-note', p.enabled ? 'On' : 'Off — tile is greyed out'))
+  head.append(el('h2', 'dx-panel-title', p.label), el('span', 'dx-note', p.enabled ? 'On' : 'Off — tile and page are greyed out'))
   c.append(head)
 
   const rowOn = el('div', 'dx-row')
@@ -53,9 +53,9 @@ function card(p) {
   c.append(rowEnf)
 
   const rowMsg = el('div', 'dx-row')
-  const lblMsg = el('label', '', 'Message when tapped'); lblMsg.htmlFor = `ps-msg-${p.key}`
+  const lblMsg = el('label', '', 'Message shown on the greyed page'); lblMsg.htmlFor = `ps-msg-${p.key}`
   const msg = el('input', 'dx-input'); msg.id = `ps-msg-${p.key}`; msg.maxLength = 200; msg.value = p.message || ''
-  msg.placeholder = `${p.label} is switched off for now. Please check back soon.`
+  msg.placeholder = `${p.label} is switched off for now. Leave empty to show the default text.`
   rowMsg.append(lblMsg, msg)
   c.append(rowMsg)
 

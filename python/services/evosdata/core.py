@@ -2397,6 +2397,23 @@ def _unknown_result(message: str) -> dict:
     }
 
 
+# A number that already had data DELIVERED on EVOS Data (it is in the orders table) has proven itself, so it skips the
+# MTN verification and goes straight to payment. A brand-new number still gets the check. Once its first order is
+# delivered it counts as known, so the check never pops up for it again. Also saves the scarce DataMart quota.
+KNOWN_NUMBER_STATUSES = ("successful", "delivered", "completed")
+
+
+def _number_served_before(phone: str, network: str = "MTN") -> bool:
+    try:
+        r = supabase.table("orders").select("id") \
+            .eq("phone_number", phone).eq("network", network.upper()) \
+            .in_("status", list(KNOWN_NUMBER_STATUSES)).limit(1).execute()
+        return bool(r.data)
+    except Exception as e:      # never block checkout on this lookup: fall back to the normal check
+        logger.warning("VERIFY NUMBER: known-number lookup failed (%s)", e)
+        return False
+
+
 @router.post("/verify-number")
 @limiter.limit("20/minute")
 def verify_number(request: Request, data: VerifyNumberRequest):
@@ -2406,6 +2423,13 @@ def verify_number(request: Request, data: VerifyNumberRequest):
     # DataMart's check only exists for MTN — anything else is a no-op pass-through
     if network and network != "MTN":
         return _unknown_result("Verification only applies to MTN numbers.")
+
+    if _number_served_before(phone, "MTN"):
+        return {
+            "status": "success", "checked": True, "phoneNumber": phone, "network": "MTN",
+            "servable": True, "recommendation": "sell_any", "known_number": True, "cached": False,
+            "message": "This number has received data from us before, so no check is needed.",
+        }
 
     now = time.time()
     with _verify_cache_lock:
