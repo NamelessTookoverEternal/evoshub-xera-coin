@@ -27,7 +27,7 @@ export default function Shop({ setPage } = {}) {
   const resultTimerRef = useRef(null);
 
   const user = JSON.parse(localStorage.getItem("user") || "{}");
-  const user_id = user?.id || null;
+  const user_id = (user?.id && localStorage.getItem("userToken")) ? user.id : null;   // no token = treat as guest (stale login)
 
   // ── XERA discount (hidden unless the server says it is switched on) ──
   const [xeraQuote, setXeraQuote] = useState(null);   // server answer for this bundle
@@ -105,13 +105,16 @@ export default function Shop({ setPage } = {}) {
       } catch (e) {
         if (cancelled) return;
         const code = e?.response?.status;
-        setWalletErr(code === 403 ? "Sign in again to use your wallet." : "Wallet could not be checked right now. You can still pay with Paystack.");
+        if (code === 401 || code === 403) return;   // expired login: show nothing, they can still pay by Paystack
+        setWalletErr("Wallet could not be checked right now. You can still pay with Paystack.");
       }
     })();
     return () => { cancelled = true; };
   }, [user_id, network, bundle, bundlePrice]);
 
-  const payAmount = xeraOn
+  const payAmount = !user_id
+    ? Number(bundlePrice)                                                           // guests pay the exact table price
+    : xeraOn
     ? Number(wallet?.paystack_price_with_xera ?? withFee(xeraQuote.final_price))   // Paystack price with XERA applied
     : Number(wallet?.paystack_price ?? psInfo?.paystack_price ?? withFee(bundlePrice));
   const walletAmount = wallet ? Number(xeraOn ? (wallet.wallet_price_with_xera ?? wallet.wallet_price) : wallet.wallet_price) : 0;

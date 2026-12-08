@@ -3771,7 +3771,7 @@ def create_order(request: Request, data: CreateOrderRequest):
         # ── Optional XERA discount (server decides; browser only asks) ──
         # Customer purchases only: Paystack costs the wallet price (base price, XERA discount applied) + the
         # payment-fee surcharge (pricing.py). Agent stores use their own endpoints and are not touched.
-        charge_price = pay_pricing.quote(price)["paystack"]
+        charge_price = pay_pricing.quote(price)["paystack"] if data.user_id else float(price)   # guests pay the exact table price
         paystack_body = {"email": customer_email, "amount": int(round(charge_price * 100)), "callback_url": callback_url}
         discount_info = None
         if data.use_xera:
