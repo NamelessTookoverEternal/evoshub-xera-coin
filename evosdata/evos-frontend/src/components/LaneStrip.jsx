@@ -2,9 +2,9 @@ import { useEffect, useState } from "react";
 import API from "../api";
 
 // Two slim cards above the network picker, for everyone (guests included). One order per card, never a queue.
-// Built from the 2 latest orders: a new order shows "processing" at once until delivered. 1 order -> EVOS lane;
-// 2 orders -> first on EVOS, second on Standard; both delivered -> fastest on EVOS, slowest on Standard.
-// Processing 4 hr+ turns red ("delayed"). Display only.
+// A new order takes the EVOS lane and the order that was there moves to Standard. If both lanes are still processing they
+// stay until one is delivered. Every card says "processing" until delivered. 4 hr+ processing turns red ("delayed").
+// Footer: when the lanes were last checked and the last delivered reference. Display only.
 
 const fmt = (s) => {
   if (s == null) return "—";
@@ -17,6 +17,11 @@ const fmt = (s) => {
 const clock = (iso) => {
   if (!iso) return "";
   try { return new Date(iso).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", hour12: false }); } catch { return ""; }
+};
+
+const stamp = (iso) => {
+  if (!iso) return "";
+  try { return new Date(iso).toLocaleString([], { day: "2-digit", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit", hour12: false }); } catch { return ""; }
 };
 
 const COLORS = { slow: "#f59e0b", delayed: "#ef4444", idle: "#64748b" };
@@ -86,6 +91,14 @@ export default function LaneStrip() {
         <Lane name="EVOS lane" accent="#22c55e" lane={d.evos || EMPTY.evos} />
         <Lane name="Standard lane" accent="#60a5fa" lane={d.standard || EMPTY.standard} />
       </div>
+      {d.checked_at && (
+        <div style={{ display: "flex", justifyContent: "space-between", gap: 8, marginTop: 5, fontSize: 10.5, opacity: 0.65, lineHeight: 1.4 }}>
+          <span>Last checked {stamp(d.checked_at)}</span>
+          {d.last_delivered?.ref && (
+            <span>Last delivered <b style={{ fontFamily: "ui-monospace, Menlo, monospace" }}>{d.last_delivered.ref}</b></span>
+          )}
+        </div>
+      )}
     </div>
   );
 }

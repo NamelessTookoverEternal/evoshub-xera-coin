@@ -6,6 +6,7 @@ import LaneStrip from "../components/LaneStrip";
 import PayPopup from "../components/PayPopup";
 import { isGhanaPhone, toGhanaPhone, GHANA_ONLY_MSG } from "../lib/ghanaPhone";
 
+import FloatingSupport from "../components/FloatingSupport";
 export default function Shop({ setPage } = {}) {
   const [step, setStep] = useState(1);
   const [network, setNetwork] = useState("");
@@ -686,7 +687,7 @@ export default function Shop({ setPage } = {}) {
       )}
 
       {/* FLOATING SUPPORT */}
-      <div style={styles.floatWrap}>
+      <FloatingSupport open={chatOpen} setOpen={setChatOpen} btnStyle={styles.floatBtn} popup={<>
         {chatOpen && (
           <div style={styles.chatPopup}>
             <div style={styles.chatHeader}>
@@ -709,11 +710,7 @@ export default function Shop({ setPage } = {}) {
               </button>
             </div>
           </div>
-        )}
-        <button style={styles.floatBtn} onClick={() => setChatOpen(!chatOpen)}>
-          {chatOpen ? "✕" : "💬"}
-        </button>
-      </div>
+        )}</>} />
 
     </div>
   );

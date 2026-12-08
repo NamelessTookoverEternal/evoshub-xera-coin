@@ -26,7 +26,7 @@ import importlib
 import logging
 import sys
 import uuid
-from datetime import timedelta
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal, ROUND_HALF_UP
 from typing import Optional
 
@@ -43,6 +43,7 @@ router = APIRouter(prefix="/wallet", tags=["wallet"])
 
 MIN_TOPUP = 1.0
 MAX_TOPUP = 5000.0
+ACTIVITY_VISIBLE_HOURS = 24            # wallet activity older than this is hidden from the list (balance is unaffected)
 DUPLICATE_WINDOW_SECONDS = 90          # same wallet order twice within this window is treated as a double tap
 
 _MAIN = "services.evosdata.core"
@@ -127,8 +128,11 @@ def wallet_price(card_price: float, cost_price: float = 0) -> float:
 def wallet_me(request: Request, user_id: int):
     m = _m()
     m.require_user(request, user_id)
+    # Activity (top-ups, purchases) is only listed for 24 hours. The balance is stored on the wallet itself,
+    # so hiding old rows never changes it.
+    since = (datetime.now(timezone.utc) - timedelta(hours=ACTIVITY_VISIBLE_HOURS)).isoformat()
     txs = _db().table("customer_wallet_transactions").select("type, amount, reference, note, created_at") \
-        .eq("user_id", user_id).order("id", desc=True).limit(12).execute().data or []
+        .eq("user_id", user_id).gte("created_at", since).order("id", desc=True).limit(12).execute().data or []
     agent = _is_agent(user_id)
     return {
         "status": "ok",

@@ -3,6 +3,7 @@ import { withBase } from "../lib/basePath";
 
 import { smartFetch } from "../config";
 
+import FloatingSupport from "../components/FloatingSupport";
 const SESSION_KEY = "evos_store_state";
 const NETS = [
   { key: "", label: "All" },
@@ -308,7 +309,7 @@ export default function ETATrack({ setPage, backTo = "home" }) {
       </div>
 
       {/* FLOATING WHATSAPP SUPPORT */}
-      <div style={styles.floatWrap}>
+      <FloatingSupport open={chatOpen} setOpen={setChatOpen} btnStyle={styles.floatBtn} popup={<>
         {chatOpen && (
           <div style={styles.chatPopup}>
             <div style={styles.chatHeader}>
@@ -327,15 +328,7 @@ export default function ETATrack({ setPage, backTo = "home" }) {
               Open WhatsApp Chat
             </button>
           </div>
-        )}
-
-        <button
-          style={styles.floatBtn}
-          onClick={() => setChatOpen(!chatOpen)}
-        >
-          {chatOpen ? "✕" : "💬"}
-        </button>
-      </div>
+        )}</>} />
     </div>
   );
 }

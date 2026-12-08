@@ -10,35 +10,51 @@ sys.modules.update({"fastapi": fa, "utils": types.ModuleType("utils"), "utils.ra
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "python", "services", "evosdata"))
 import lanes
 
-NOW = datetime(2026, 12, 7, 15, 30, tzinfo=timezone.utc)
+NOW = datetime(2026, 12, 8, 9, 30, tzinfo=timezone.utc)
 iso = lambda m: (NOW - timedelta(minutes=m)).isoformat()
-done = lambda ref, ago, took: {"status": "successful", "evosdata_ref": ref, "created_at": iso(ago), "delivered_at": iso(ago - took)}
-proc = lambda ref, ago, st="processing": {"status": st, "evosdata_ref": ref, "created_at": iso(ago)}
+done = lambda ref, ago, took: {"status": "successful", "evosdata_ref": ref.ljust(8, "X"), "created_at": iso(ago), "delivered_at": iso(ago - took)}
+proc = lambda ref, ago, st="processing": {"status": st, "evosdata_ref": ref.ljust(8, "X"), "created_at": iso(ago)}
+ref = lambda lane: lane["ref"]
 
-assert lanes.compute([], NOW)["evos"]["state"] == "idle"
-# one order: EVOS card, processing right away, standard waits
-o = lanes.compute([proc("NEW00001", 1)], NOW)
-assert o["evos"]["state"] == "processing" and o["evos"]["ref"] == "NE•••••1" and o["standard"]["state"] == "idle"
-# any unknown paid status still counts as processing; unpaid/failed are ignored
-assert lanes.compute([proc("AAAA0001", 2, "weird_status")], NOW)["evos"]["state"] == "processing"
+r = lanes.compute([], NOW); assert r["evos"]["state"] == "idle" and r["last_delivered"] is None
+# one order: EVOS, processing at once
+r = lanes.compute([proc("AAAA0001", 1)], NOW)
+assert r["evos"]["state"] == "processing" and r["standard"]["state"] == "idle"
+assert lanes.compute([proc("AAAA0001", 2, "weird")], NOW)["evos"]["state"] == "processing"
 assert lanes.compute([proc("AAAA0001", 2, "pending_payment")], NOW)["evos"]["state"] == "idle"
-# the bug: a newer, slower order must show even when older fast ones exist
-rows = [done("NEW30001", 30, 9), done("OLD00002", 90, 1), done("OLD00003", 100, 1)]
-r = lanes.compute(rows, NOW)
-assert {r["evos"]["ref"], r["standard"]["ref"]} == {"NE•••••1", "OL•••••2"} or "NE•••••1" in (r["evos"]["ref"], r["standard"]["ref"]), r
-# two orders, both processing: first -> EVOS, second -> Standard
-r = lanes.compute([proc("SECOND02", 1), proc("FIRST001", 5)], NOW)
-assert r["evos"]["ref"] == "FI•••••1" and r["standard"]["ref"] == "SE•••••2"
-# second lands first: stays put, first still processing
-r = lanes.compute([done("SECOND02", 1, 0.5), proc("FIRST001", 5)], NOW)
-assert r["evos"]["state"] == "processing" and r["evos"]["ref"] == "FI•••••1" and r["standard"]["state"] == "ok"
-# both delivered: fastest EVOS, slowest Standard
-r = lanes.compute([done("SECOND02", 10, 8), done("FIRST001", 20, 2)], NOW)
-assert r["evos"]["seconds"] == 120 and r["standard"]["seconds"] == 480
-# only the 2 latest count
-r = lanes.compute([done("C3", 3, 1), done("B2", 20, 1), done("A1", 40, 1)], NOW)
-assert r["evos"]["ref"] != "A•••" and "A1" not in str(r)
-# 4h+ processing: red
-r = lanes.compute([proc("STUCK001", 250)], NOW)
+
+# A: new order while EVOS still processing -> old one moves to Standard, new takes EVOS
+r = lanes.compute([proc("OLD00001", 15), proc("NEW00002", 1)], NOW)
+assert ref(r["evos"]) == "NE•••••2" and ref(r["standard"]) == "OL•••••1", r
+
+# B: both processing and a third order comes: nothing moves, third waits
+r = lanes.compute([proc("P1", 30), proc("P2", 10), proc("P3XXXXX3", 1)], NOW)
+assert ref(r["evos"]) == "P2" or r["evos"]["ref"].startswith("P2"), r
+assert r["standard"]["ref"].startswith("P1") and r["waiting"] == 1, r
+
+# C: EVOS order delivers while the third waits -> waiting order takes the free EVOS lane, Standard stays
+r = lanes.compute([proc("P1", 30), done("P2", 10, 3), proc("P3XXXXX3", 1)], NOW)
+assert r["evos"]["ref"].startswith("P3") and r["standard"]["ref"].startswith("P1") and r["waiting"] == 0, r
+# ...and when the waiting order arrived AFTER the delivery it takes EVOS straight away
+r = lanes.compute([proc("P1", 30), done("P2", 20, 3), proc("P3XXXXX3", 2)], NOW)
+assert r["evos"]["ref"].startswith("P3") and r["standard"]["ref"].startswith("P1")
+# a delivery that happens later frees a lane held by a waiting order
+r = lanes.compute([proc("P1", 30), done("P2", 10, 8), proc("P3XXXXX3", 5)], NOW)   # P2 delivered 2 min ago, P3 waited 3 min
+assert r["evos"]["ref"].startswith("P3") and r["standard"]["ref"].startswith("P1"), r
+# both delivered, new order: old EVOS moves to Standard
+r = lanes.compute([done("D1", 40, 2), done("D2", 30, 3), proc("NEW00009", 1)], NOW)
+assert r["evos"]["ref"].startswith("NE") and r["standard"]["ref"].startswith("D2"), r
+# only the lane cards hold one order each, however many are waiting
+r = lanes.compute([proc("P1", 60), proc("P2", 50)] + [proc(f"W{i:07d}", 20 - i) for i in range(10)], NOW)
+assert r["evos"]["ref"] and r["standard"]["ref"] and r["waiting"] >= 1
+
+# 4 hr+ processing: red, and no longer blocks the lane
+r = lanes.compute([proc("STUCK001", 300)], NOW)
 assert r["evos"]["state"] == "delayed" and r["evos"]["note"] and r["delayed_count"] == 1
+r = lanes.compute([proc("STUCK001", 300), proc("STUCK002", 290), proc("NEWONE03", 1)], NOW)
+assert r["evos"]["ref"].startswith("NE"), r
+
+# footer: last delivered
+r = lanes.compute([done("D1", 40, 2), done("D2", 30, 3), proc("NEW00009", 1)], NOW)
+assert r["last_delivered"]["ref"].startswith("D2") and r["checked_at"]
 print("all lane tests passed")
