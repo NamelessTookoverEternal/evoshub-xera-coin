@@ -3719,6 +3719,17 @@ def create_order(request: Request, data: CreateOrderRequest):
                     else:
                         customer_email = data.email or "guest@evoshub.com"
 
+                    # A normal pending order is always re-opened at the CURRENT table price, so an order saved at an
+                    # older/wrong price (e.g. with a fee added) is never charged again. XERA-discount orders
+                    # (reference EVD-...) keep their own discounted price + fee, fixed when the hold was placed.
+                    reuse_price = float(order["price"])
+                    if not str(order.get("paystack_ref") or "").startswith("EVD-"):
+                        cur = supabase.table("prices").select("price").eq("network", data.network).eq("bundle", data.bundle).limit(1).execute()
+                        if cur.data:
+                            reuse_price = float(cur.data[0]["price"])
+                            if abs(reuse_price - float(order["price"])) > 0.004:
+                                supabase.table("orders").update({"price": reuse_price}).eq("id", order["id"]).execute()
+
                     new_ref = f"{order['paystack_ref']}-R{uuid.uuid4().hex[:4].upper()}"
                     try:
                         paystack = requests.post(
@@ -3726,7 +3737,7 @@ def create_order(request: Request, data: CreateOrderRequest):
                             headers={"Authorization": f"Bearer {PAYSTACK_SECRET}", "Content-Type": "application/json"},
                             json={
                                 "email": customer_email,
-                                "amount": int(float(order["price"]) * 100),
+                                "amount": int(round(reuse_price * 100)),
                                 "reference": new_ref,
                                 "callback_url": f"{callback_base(request)}/success",
                             },
@@ -3769,9 +3780,10 @@ def create_order(request: Request, data: CreateOrderRequest):
         callback_url = f"{callback_base(request)}/success"
 
         # ── Optional XERA discount (server decides; browser only asks) ──
-        # Customer purchases only: Paystack costs the wallet price (base price, XERA discount applied) + the
-        # payment-fee surcharge (pricing.py). Agent stores use their own endpoints and are not touched.
-        charge_price = pay_pricing.quote(price)["paystack"] if data.user_id else float(price)   # guests pay the exact table price
+        # Customer purchases only. A normal order (no XERA discount) is charged EXACTLY the table price, for guests
+        # and signed-in users alike: no discount, no fee. The payment-fee surcharge (pricing.py) is added only on
+        # top of an XERA-discounted price (below) and on wallet top-ups. Agent stores use their own endpoints.
+        charge_price = float(price)
         paystack_body = {"email": customer_email, "amount": int(round(charge_price * 100)), "callback_url": callback_url}
         discount_info = None
         if data.use_xera:

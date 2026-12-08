@@ -117,7 +117,7 @@ def wallet_discount() -> float:
 
 def wallet_price(card_price: float, cost_price: float = 0) -> float:
     """Wallet price = the bundle price with the XERA discount already applied (the cheapest price).
-    Paystack costs this plus the payment-fee surcharge (see pricing.py), so the wallet is always cheaper."""
+    Paystack costs the table price when no discount is applied, and the discounted price + fee (see pricing.py) when it is."""
     return float(max(_money(card_price), Decimal("0.01")))
 
 
@@ -147,10 +147,10 @@ def wallet_me(request: Request, user_id: int):
 @router.get("/price")
 @limiter.limit("60/minute")
 def public_price(request: Request, network: str, bundle: str):
-    """Public (guests too): what this bundle costs on Paystack, surcharge included. The wallet price needs sign-in (/quote)."""
+    """Public (guests too): what this bundle costs on Paystack. A normal order pays exactly the table price (no fee);
+    the fee only applies on top of an XERA-discounted price (see /quote) and on wallet top-ups."""
     price, cost = _price_row(network, bundle)
-    q = pricing.quote(price)
-    return {"status": "ok", "price": price, "paystack_price": q["paystack"], "surcharge_percent": q["surcharge_percent"]}
+    return {"status": "ok", "price": price, "paystack_price": float(_money(price)), "surcharge_percent": 0.0}
 
 
 @router.get("/quote")
@@ -162,10 +162,10 @@ def wallet_quote(request: Request, user_id: int, network: str, bundle: str):
     price, cost = _price_row(network, bundle)
     balance = _balance(user_id)
     wprice = wallet_price(price, cost)
-    pprice = pricing.quote(wprice)["paystack"]
+    pprice = wprice                                  # no XERA discount: Paystack costs exactly the table price, no fee
     out = {
         "status": "ok", "balance": balance, "price": price, "wallet_price": wprice, "paystack_price": pprice,
-        "wallet_discount": round(pprice - wprice, 2), "paystack_price_with_xera": None,
+        "wallet_discount": 0.0, "paystack_price_with_xera": None,
         "enough": balance + 1e-9 >= wprice, "shortfall": round(max(wprice - balance, 0), 2),
         "xera": None, "discounted_price": None, "wallet_price_with_xera": None,
         "enough_with_xera": None, "shortfall_with_xera": None,

@@ -11,10 +11,16 @@ def test_wallet_price_is_base_price_with_xera_applied():
     assert cw.wallet_price(5.00, 4.0) == 5.00       # XERA-discounted price is already the wallet price
 
 
-def test_paystack_is_always_dearer_than_wallet():
+def test_normal_paystack_price_is_the_table_price_no_fee():
+    # no XERA discount: Paystack costs exactly the table price (guest or signed in)
+    for p in (0.10, 5.50, 24.00):
+        assert cw.wallet_price(p, 0) == p
+
+
+def test_fee_only_on_top_of_a_discounted_price():
     from services.evosdata import pricing
-    for p in (0.10, 5.00, 24.00):
-        assert pricing.quote(cw.wallet_price(p, 0))["paystack"] > cw.wallet_price(p, 0)
+    q = pricing.quote(5.00)                         # XERA-discounted 5.50 - 0.50
+    assert q["wallet"] == 5.00 and q["paystack"] == 5.15
 
 
 def test_uses_its_own_tables_not_agent_wallet():

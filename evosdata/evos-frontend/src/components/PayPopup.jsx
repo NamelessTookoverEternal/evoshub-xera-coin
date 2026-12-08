@@ -64,13 +64,13 @@ export default function PayPopup({ open, onClose, title, discountApplied, wallet
           <span style={{ fontSize: 26 }} aria-hidden="true">💳</span>
           <span>
             <span style={{ fontWeight: 700, fontSize: 16 }}>Paystack</span>
-            <div style={sub}>Mobile money or card · includes payment fee</div>
+            <div style={sub}>{save > 0 ? "Mobile money or card · includes payment fee" : "Mobile money or card"}</div>
           </span>
           <span style={price}>{money(paystackPrice)}</span>
         </button>
 
         <div style={{ textAlign: "center", fontSize: 13, opacity: 0.65, marginTop: 14 }}>
-          {enough && save > 0 ? `Save ${money(save)} on every order by paying from your wallet` : "Wallet orders are always cheaper than Paystack"}
+          {enough && save > 0 ? `Save ${money(save)} on every order by paying from your wallet` : save > 0 ? "Wallet orders are cheaper than Paystack" : "Pay instantly from your wallet, or with Paystack"}
         </div>
       </div>
     </div>

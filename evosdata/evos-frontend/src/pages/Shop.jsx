@@ -70,7 +70,7 @@ export default function Shop({ setPage } = {}) {
 
   const xeraOn = !!(useXera && xeraQuote?.eligible);
 
-  // Paystack price (wallet price + payment-fee surcharge) comes from the server so the screen always matches the charge.
+  // Server-side price info (kept for the fee percentage used by the XERA fallback below).
   const [psInfo, setPsInfo] = useState(null);
   useEffect(() => {
     setPsInfo(null);
@@ -81,7 +81,7 @@ export default function Shop({ setPage } = {}) {
       .catch(() => { /* falls back to the base price below */ });
     return () => { cancelled = true; };
   }, [network, bundle, bundlePrice]);
-  // Fallback only (e.g. wallet check failed while XERA is on): half-up rounding, same as the server.
+  // Fallback only (XERA-discounted price + fee when the wallet answer is missing): half-up rounding, same as the server.
   const withFee = (x) => Math.round(Number(x) * (1 + Number(psInfo?.surcharge_percent ?? 3) / 100) * 100 + 1e-6) / 100;
 
   // ── Wallet: the "scan". Asks the server if the wallet can pay (with or without the XERA discount). ──
@@ -112,12 +112,15 @@ export default function Shop({ setPage } = {}) {
     return () => { cancelled = true; };
   }, [user_id, network, bundle, bundlePrice]);
 
-  const payAmount = !user_id
-    ? Number(bundlePrice)                                                           // guests pay the exact table price
-    : xeraOn
-    ? Number(wallet?.paystack_price_with_xera ?? withFee(xeraQuote.final_price))   // Paystack price with XERA applied
-    : Number(wallet?.paystack_price ?? psInfo?.paystack_price ?? withFee(bundlePrice));
+  // Normal price (guest or signed in, no XERA discount) = the exact table price, no fee.
+  // Only an XERA-discounted order pays discounted price + the Paystack fee.
+  const payAmount = (user_id && xeraOn)
+    ? Number(wallet?.paystack_price_with_xera ?? withFee(xeraQuote.final_price))
+    : Number(bundlePrice);
   const walletAmount = wallet ? Number(xeraOn ? (wallet.wallet_price_with_xera ?? wallet.wallet_price) : wallet.wallet_price) : 0;
+  // One stable number: no flicker between fee-added guesses while the server answers.
+  const priceReady = !user_id || !!wallet || !!walletErr;
+  const shownAmount = !user_id ? Number(bundlePrice) : wallet ? walletAmount : walletErr ? payAmount : Number(bundlePrice);
   const walletEnough = !!wallet && (xeraOn && wallet.enough_with_xera !== null ? wallet.enough_with_xera : wallet.enough);
   const walletBalance = wallet ? Number(wallet.balance) : 0;
   const [payPopup, setPayPopup] = useState(false);   // "How do you want to pay?" popup
@@ -512,7 +515,7 @@ export default function Shop({ setPage } = {}) {
                       GH₵ {Number(bundlePrice).toFixed(2)}
                     </span>
                   )}
-                  GH₵ {(wallet ? walletAmount : payAmount).toFixed(2)}
+                  GH₵ {shownAmount.toFixed(2)}
                 </span>
               </div>
             </div>
@@ -596,14 +599,14 @@ export default function Shop({ setPage } = {}) {
             ) : (
               <button
                 onClick={handleBuy}
-                disabled={loading}
+                disabled={loading || !priceReady}
                 style={{ ...styles.buyBtn, opacity: loading ? 0.6 : 1 }}
               >
                 {loading
                   ? pendingMsg ? "⏳ Redirecting to payment..." : "⏳ Processing..."
                   : wallet
                     ? `Pay · from GH₵ ${walletAmount.toFixed(2)}`
-                    : `💳 Pay GH₵ ${payAmount.toFixed(2)} via Paystack`}
+                    : priceReady ? `💳 Pay GH₵ ${payAmount.toFixed(2)} via Paystack` : "Checking price…"}
               </button>
             )}
 
