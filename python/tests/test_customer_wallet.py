@@ -32,3 +32,8 @@ def test_uses_its_own_tables_not_agent_wallet():
 def test_no_withdraw_route():
     paths = {r.path for r in cw.router.routes}
     assert not any("withdraw" in p for p in paths)
+
+
+def test_xera_choice_is_saved_on_the_account():
+    paths = {(r.path, tuple(sorted(r.methods))) for r in cw.router.routes}
+    assert ("/wallet/xera-pref", ("GET",)) in paths and ("/wallet/xera-pref", ("POST",)) in paths

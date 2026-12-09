@@ -4,6 +4,8 @@ Customer wallet for EVOS Data (deposit-only) + paying a data order from it.
 Mounted with the other EVOS Data modules (see routes/evosdata.py). Endpoints (X-User-Token required):
     GET  /wallet/me?user_id=                       balance, recent activity, whether this user is an agent
     GET  /wallet/quote?user_id=&network=&bundle=   "is my balance enough?" with and without the XERA discount
+    GET  /wallet/xera-pref?user_id=                the saved XERA discount choice (every order / off) and "don't show the offer again"
+    POST /wallet/xera-pref          {user_id, mode?, hide_popup?}   save either of them
     GET  /wallet/topup-quote?amount=               credit / fee / total for a top-up
     POST /wallet/deposit/initiate   {user_id, amount}   Paystack top-up (the fee is worked out HERE, not in the browser)
     POST /wallet/deposit/verify     {reference}         confirm a top-up and credit it once
@@ -181,6 +183,50 @@ def wallet_quote(request: Request, user_id: int, network: str, bundle: str):
     except Exception as exc:                       # the discount is optional: the full-price answer still stands
         logger.warning("wallet quote: XERA quote unavailable: %s", exc)
     return out
+
+
+# ------------------------------------------------------------------ saved XERA discount choice
+
+class XeraPrefBody(BaseModel):
+    user_id: int
+    mode: Optional[str] = None            # "always" | "off"
+    hide_popup: Optional[bool] = None
+
+
+@router.get("/xera-pref")
+@limiter.limit("60/minute")
+def get_xera_pref(request: Request, user_id: int):
+    """The customer's saved discount choice. If the table is missing or unreachable the page falls back to this
+    browser's own saved choice, so a problem here never blocks an order."""
+    _m().require_user(request, user_id)
+    try:
+        rows = _db().table("customer_xera_prefs").select("mode, hide_popup").eq("user_id", user_id).limit(1).execute().data or []
+    except Exception as exc:
+        logger.warning("xera-pref read failed for user %s: %s", user_id, exc)
+        return {"status": "ok", "mode": None, "hide_popup": None}
+    row = rows[0] if rows else {}
+    return {"status": "ok", "mode": row.get("mode"), "hide_popup": row.get("hide_popup")}
+
+
+@router.post("/xera-pref")
+@limiter.limit("30/minute")
+def set_xera_pref(request: Request, payload: XeraPrefBody):
+    _m().require_user(request, payload.user_id)
+    row = {"user_id": payload.user_id, "updated_at": datetime.now(timezone.utc).isoformat()}
+    if payload.mode is not None:
+        if payload.mode not in ("always", "off"):
+            raise HTTPException(400, "Invalid choice")
+        row["mode"] = payload.mode
+    if payload.hide_popup is not None:
+        row["hide_popup"] = bool(payload.hide_popup)
+    if len(row) == 2:
+        return {"status": "ok"}
+    try:
+        _db().table("customer_xera_prefs").upsert(row, on_conflict="user_id").execute()
+    except Exception as exc:
+        logger.warning("xera-pref save failed for user %s: %s", payload.user_id, exc)
+        raise HTTPException(503, "Could not save your choice right now.")
+    return {"status": "ok"}
 
 
 # ------------------------------------------------------------------ top-up

@@ -31,6 +31,18 @@ export default function Shop({ setPage } = {}) {
 
   // ── XERA discount (hidden unless the server says it is switched on) ──
   const [xeraQuote, setXeraQuote] = useState(null);   // server answer for this bundle
+  const [xeraState, setXeraState] = useState("loading");   // loading | ready | off | failed  (keeps the strip in place instead of popping in)
+  const [quoteTick, setQuoteTick] = useState(0);            // bump to ask the server again ("Try again")
+  const [hideOffer, setHideOffer] = useState(() => { try { return localStorage.getItem("evos_xera_hide_offer") === "1"; } catch { return false; } });
+  const [offerOpen, setOfferOpen] = useState(false);        // "Use your XERA discount?" popup when tapping Pay
+  const [offerTick, setOfferTick] = useState(false);        // "Don't show this again" ticked
+  const [continueAfterOffer, setContinueAfterOffer] = useState(false);
+  const xeraSeen = (() => { try { return localStorage.getItem("evos_xera_seen") === "1"; } catch { return false; } })();
+  // Saved on the account (best effort): a failed save never blocks an order, this browser still remembers the choice.
+  const savePref = (body) => {
+    if (!user_id) return;
+    API.post("/wallet/xera-pref", { user_id, ...body }, { headers: { "X-User-Token": localStorage.getItem("userToken") || "" } }).catch(() => {});
+  };
   // Fixed discount strip with three choices (remembered on this device):
   //   always = every order until the XERA runs out   |   once = this order only   |   off = no discount
   // "Every order" / "Off" are saved. "Just this one" is not: the next bundle goes back to the saved choice.
@@ -46,27 +58,68 @@ export default function Shop({ setPage } = {}) {
   const [xeraMode, setXeraMode] = useState(readSaved);   // always | once | off
   const chooseXera = (m) => {
     setXeraMode(m);
-    if (m !== "once") { try { localStorage.setItem("evos_xera_mode", m); } catch { /* ignore */ } }
+    if (m !== "once") {
+      try { localStorage.setItem("evos_xera_mode", m); } catch { /* ignore */ }
+      savePref({ mode: m });
+    }
   };
   const useXera = xeraMode === "always" || xeraMode === "once";
 
   useEffect(() => { setXeraMode((m) => (m === "once" ? readSaved() : m)); }, [network, bundle]);   // eslint-disable-line react-hooks/exhaustive-deps
 
+  // The account's saved choice wins over what this browser remembers, so it follows the customer across devices.
+  useEffect(() => {
+    if (!user_id) return undefined;
+    let cancelled = false;
+    API.get("/wallet/xera-pref", { params: { user_id }, headers: { "X-User-Token": localStorage.getItem("userToken") || "" } })
+      .then((res) => {
+        if (cancelled || res.data?.status !== "ok") return;
+        const m = res.data.mode;
+        if (m === "always" || m === "off") {
+          setXeraMode((cur) => (cur === "once" ? cur : m));
+          try { localStorage.setItem("evos_xera_mode", m); } catch { /* ignore */ }
+        }
+        if (typeof res.data.hide_popup === "boolean") {
+          setHideOffer(res.data.hide_popup);
+          try { localStorage.setItem("evos_xera_hide_offer", res.data.hide_popup ? "1" : "0"); } catch { /* ignore */ }
+        }
+      })
+      .catch(() => { /* keep this browser's own saved choice */ });
+    return () => { cancelled = true; };
+  }, [user_id]);
+
   useEffect(() => {
     setXeraQuote(null);
-    if (!user_id || !network || !bundle || !(Number(bundlePrice) > 0)) return undefined;
+    if (!user_id || !network || !bundle || !(Number(bundlePrice) > 0)) { setXeraState("off"); return undefined; }
+    setXeraState("loading");
     let cancelled = false;
-    (async () => {
+    let timer = null;
+    const ask = async (tries) => {
       try {
         const res = await API.get("/xera-discount/quote", {
           params: { network, bundle, user_id },
           headers: { "X-User-Token": localStorage.getItem("userToken") || "" },
         });
-        if (!cancelled && res.data?.enabled) setXeraQuote(res.data);
-      } catch { /* quote is optional: the normal price still works */ }
-    })();
-    return () => { cancelled = true; };
-  }, [user_id, network, bundle, bundlePrice]);
+        if (cancelled) return;
+        if (!res.data?.enabled) { setXeraState("off"); return; }
+        try { localStorage.setItem("evos_xera_seen", "1"); } catch { /* ignore */ }
+        setXeraQuote(res.data);
+        if (res.data.reason === "unavailable") {
+          // The server could not look the discount up for a moment: ask again quietly (twice at most).
+          if (tries > 0) timer = setTimeout(() => ask(tries - 1), 3000);
+          else setXeraState("failed");
+          return;
+        }
+        setXeraState("ready");
+      } catch {
+        if (cancelled) return;
+        if (tries > 0) timer = setTimeout(() => ask(tries - 1), 3000);
+        else setXeraState("failed");   // quote is optional: the normal price still works
+      }
+    };
+    ask(2);
+    return () => { cancelled = true; if (timer) clearTimeout(timer); };
+  }, [user_id, network, bundle, bundlePrice, quoteTick]);
 
   const xeraOn = !!(useXera && xeraQuote?.eligible);
 
@@ -211,11 +264,34 @@ export default function Shop({ setPage } = {}) {
   };
 
   // Signed-in customers with a wallet get the popup; guests go straight to Paystack.
-  const submitOrder = async () => {
+  const submitOrder = async (skipOffer) => {
     setShowVerifyResult(false);
+    // Discount is available but switched off: offer it once here (unless they ticked "don't show this again").
+    if (skipOffer !== true && user_id && xeraQuote?.eligible && !useXera && !hideOffer) {
+      setOfferTick(false);
+      setOfferOpen(true);
+      return;
+    }
     if (wallet) { setPayPopup(true); return; }
     await doSubmit("paystack");
   };
+
+  const answerOffer = (choice) => {
+    setOfferOpen(false);
+    if (offerTick) {
+      setHideOffer(true);
+      try { localStorage.setItem("evos_xera_hide_offer", "1"); } catch { /* ignore */ }
+      savePref({ hide_popup: true });
+    }
+    if (choice === "always" || choice === "once") chooseXera(choice);   // "no thanks": the discount stays off
+    setContinueAfterOffer(true);
+  };
+  // Carries on to payment once the new choice has been applied to the screen.
+  useEffect(() => {
+    if (!continueAfterOffer) return;
+    setContinueAfterOffer(false);
+    submitOrder(true);
+  });
 
   const doSubmit = async (method) => {
     try {
@@ -450,7 +526,29 @@ export default function Shop({ setPage } = {}) {
             <button style={styles.backBtn} onClick={() => setStep(2)}>← Back</button>
             <p style={styles.stepLabel}>Complete your order</p>
 
-            {xeraQuote && (xeraQuote.eligible || xeraQuote.reason === "insufficient_xera") && (() => {
+            {user_id && ((xeraState === "loading" && xeraSeen) || xeraState === "failed") && (
+              <div style={{ position: "sticky", top: 8, zIndex: 5, margin: "0 0 12px", padding: "9px 11px", borderRadius: 12,
+                            border: "1px solid rgba(255,255,255,0.14)", background: "rgba(255,255,255,0.05)" }}>
+                <div style={{ display: "flex", alignItems: "center", gap: 6, fontSize: 12.5, fontWeight: 700 }}>
+                  <span>🪙 XERA discount</span>
+                  <span style={{ marginLeft: "auto", color: "#b3bece" }}>{xeraState === "loading" ? "Checking…" : "Not checked"}</span>
+                </div>
+                <div style={{ fontSize: 11, opacity: 0.72, marginTop: 2, lineHeight: 1.45 }}>
+                  {xeraState === "loading"
+                    ? "Checking your XERA discount…"
+                    : "We couldn't check your discount just now. You can pay the normal price, or try again."}
+                </div>
+                {xeraState === "failed" && (
+                  <button type="button" onClick={() => setQuoteTick((n) => n + 1)}
+                          style={{ marginTop: 7, padding: "6px 12px", borderRadius: 9, fontSize: 11, fontWeight: 700, cursor: "pointer",
+                                   border: "1px solid rgba(255,255,255,0.14)", background: "rgba(255,255,255,0.06)", color: "#b3bece" }}>
+                    Try again
+                  </button>
+                )}
+              </div>
+            )}
+
+            {xeraState === "ready" && xeraQuote && (xeraQuote.eligible || xeraQuote.reason === "insufficient_xera") && (() => {
               const can = !!xeraQuote.eligible;
               const on = can && useXera;
               const opts = [["always", "Every order"], ["once", "Just this one"], ["off", "Off"]];
@@ -520,7 +618,7 @@ export default function Shop({ setPage } = {}) {
               </div>
             </div>
 
-            {xeraQuote && !xeraQuote.eligible && xeraQuote.message && !["disabled", "no_discount", "insufficient_xera"].includes(xeraQuote.reason) && (
+            {xeraQuote && !xeraQuote.eligible && xeraQuote.message && !["disabled", "no_discount", "insufficient_xera", "unavailable"].includes(xeraQuote.reason) && (
               <p style={{ fontSize: 12, opacity: 0.65, margin: "0 0 14px" }}>🪙 {xeraQuote.message}</p>
             )}
 
@@ -628,6 +726,36 @@ export default function Shop({ setPage } = {}) {
         onPaystack={() => doSubmit("paystack")}
         onTopUp={() => { setPayPopup(false); if (setPage) setPage("wallet-topup"); }}
       />
+
+      {/* USE YOUR XERA DISCOUNT? (only when it is available but switched off) */}
+      {offerOpen && xeraQuote?.eligible && (() => {
+        const final = Number(xeraQuote.final_price);
+        const walletWith = Number(wallet?.wallet_price_with_xera ?? final);
+        const paystackWith = Number(wallet?.paystack_price_with_xera ?? withFee(final));
+        const btn = { width: "100%", padding: "11px 12px", borderRadius: 12, fontSize: 14, fontWeight: 800, cursor: "pointer", marginTop: 8 };
+        return (
+          <div style={styles.verifyOverlay}>
+            <div style={styles.verifyPopup}>
+              <p style={styles.verifyPopupText}>🪙 Use your XERA discount?</p>
+              <p style={styles.verifyPopupSub}>
+                GH₵ {Number(xeraQuote.discount_ghs).toFixed(2)} off this bundle for {Number(xeraQuote.xera_amount)} XERA.
+                {" "}{wallet ? `Wallet GH₵ ${walletWith.toFixed(2)} · Paystack GH₵ ${paystackWith.toFixed(2)}` : `Paystack GH₵ ${paystackWith.toFixed(2)} (includes the payment fee)`}
+                {" "}instead of GH₵ {Number(bundlePrice).toFixed(2)}.
+              </p>
+              <button type="button" onClick={() => answerOffer("always")}
+                      style={{ ...btn, border: "none", background: "#22c55e", color: "#06210f" }}>Use for every order</button>
+              <button type="button" onClick={() => answerOffer("once")}
+                      style={{ ...btn, border: "1px solid rgba(255,255,255,0.2)", background: "transparent", color: "#f4f6f9" }}>Just this order</button>
+              <button type="button" onClick={() => answerOffer("no")}
+                      style={{ ...btn, border: "none", background: "transparent", color: "#8b98ab", fontWeight: 600 }}>No thanks, pay GH₵ {Number(bundlePrice).toFixed(2)}</button>
+              <label style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 12, color: "#8b98ab", marginTop: 10, cursor: "pointer" }}>
+                <input type="checkbox" checked={offerTick} onChange={(e) => setOfferTick(e.target.checked)} />
+                Don't show this again
+              </label>
+            </div>
+          </div>
+        );
+      })()}
 
       {/* WALLET TOO LOW POPUP */}
       {shortPopup && (

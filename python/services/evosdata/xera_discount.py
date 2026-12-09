@@ -22,6 +22,7 @@ XERA and does not give XERA a monetary value.
 from __future__ import annotations
 
 import logging
+import time
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal, ROUND_HALF_UP, ROUND_DOWN
 from typing import Any, Optional
@@ -198,6 +199,35 @@ def _kyc_verified(sb, user_id: int) -> bool:
     return bool(row and row.get("status") == "VERIFIED")
 
 
+# A brief Supabase hiccup must not hide the discount. The lookup is tried twice, and if both tries fail the last
+# good answer for that user (up to _LOOKUP_STALE_SECONDS old) is used for the QUOTE only. place_hold() still checks
+# the real balance, so a stale answer can never let someone spend XERA they do not have.
+_LOOKUP_STALE_SECONDS = 90
+_lookup_cache: dict = {}
+
+
+def _lookup_user(sb, user_id: int):
+    """(verified, spendable) with one quick retry; falls back to a recent good answer if both tries fail."""
+    last_exc = None
+    for attempt in range(2):
+        try:
+            verified = _kyc_verified(sb, user_id)
+            spendable = _scalar(sb.rpc("xera_discount_spendable", {"p_user_id": int(user_id)}).execute())
+            if len(_lookup_cache) > 5000:
+                _lookup_cache.clear()
+            _lookup_cache[int(user_id)] = (time.monotonic(), bool(verified), spendable)
+            return verified, spendable
+        except Exception as exc:
+            last_exc = exc
+            if attempt == 0:
+                time.sleep(0.4)
+    cached = _lookup_cache.get(int(user_id))
+    if cached and time.monotonic() - cached[0] <= _LOOKUP_STALE_SECONDS:
+        logger.warning("XERA DISCOUNT: lookup failed twice for user %s, using a recent answer: %s", user_id, last_exc)
+        return cached[1], cached[2]
+    raise last_exc
+
+
 def quote(sb, user_id: Optional[int], price: Any, cfg: Optional[dict] = None,
           network: Any = None, bundle: Any = None) -> dict:
     """
@@ -235,7 +265,7 @@ def quote(sb, user_id: Optional[int], price: Any, cfg: Optional[dict] = None,
         out.update(reason="no_discount", message="No XERA discount on this bundle.")
         return out
     try:
-        verified = _kyc_verified(sb, user_id)
+        verified, spendable = _lookup_user(sb, user_id)
         if not verified:
             mult = cfg["unverified_multiplier"]
             if mult <= 0:
@@ -248,7 +278,6 @@ def quote(sb, user_id: Optional[int], price: Any, cfg: Optional[dict] = None,
             out["_calc"] = calc
             out["xera_amount"] = float(calc["xera_amount"])
         out["verified"] = bool(verified)
-        spendable = _scalar(sb.rpc("xera_discount_spendable", {"p_user_id": int(user_id)}).execute())
     except Exception as exc:
         logger.warning("XERA DISCOUNT: quote lookup failed for user %s: %s", user_id, exc)
         out.update(reason="unavailable", message="The XERA discount is unavailable right now.")
