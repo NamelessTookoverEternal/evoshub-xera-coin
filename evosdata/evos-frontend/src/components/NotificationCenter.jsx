@@ -135,7 +135,7 @@ export default function NotificationCenter({ user, page, setPage, inst }) {
         actions: [{ t: "Track order", run: () => { try { sessionStorage.setItem("evos_track_prefill", JSON.stringify({ ref: o.evosdata_ref || o.paystack_ref || "" })); } catch { /* ignore */ } setPage("eta-track"); } }, { t: "My orders", run: () => setPage("orders") }],
       });
     });
-    if (canSpin) out.push({ id: `spin-${today}`, ico: "🎡", title: "Your free spin is ready", lines: ["Win free data, from 1GB up to 10GB."], actions: [{ t: "Spin now", run: () => setPage("spin"), primary: true }], sticky: true });
+    if (canSpin) out.push({ id: `spin-${today}`, ico: "🎡", title: "Your free spin is ready", lines: ["Win free data up to 5GB or a random gift."], actions: [{ t: "Spin now", run: () => setPage("spin"), primary: true }], sticky: true });
     if (!joined) out.push({ id: "community", ico: "💬", title: "Join the EVOS community", lines: ["Price drops, restock alerts and quick help on WhatsApp."], actions: [{ t: "Join community", primary: true, run: () => { ls.set("evosCommunityJoined", "1"); setJoined(true); window.open(COMMUNITY_URL, "_blank", "noopener"); } }], sticky: true });
     out.push({ id: "xera-live", ico: "⛏️", title: "XERA is live", lines: ["Mine and claim XERA every day in the XERA app."], actions: [{ t: "Open XERA", primary: true, run: () => { window.location.href = XERA_URL; } }] });
     const installed = ls.get("evosInstalled") === "1";

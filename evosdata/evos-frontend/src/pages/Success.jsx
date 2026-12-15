@@ -313,7 +313,7 @@ export default function Success() {
                             border: "1px solid rgba(255,176,32,0.4)" }}>
                 <div style={{ fontSize: 28 }}>🎡</div>
                 <div style={{ fontWeight: 900, color: "#f4f6f9", fontSize: 16 }}>Your free spin is ready!</div>
-                <div style={{ fontSize: 13, color: "#b3bece", margin: "4px 0 10px" }}>Win free data from 1GB up to 10GB.</div>
+                <div style={{ fontSize: 13, color: "#b3bece", margin: "4px 0 10px" }}>Win free data up to 5GB or a random gift.</div>
                 <button style={s.primaryBtn} onClick={() => window.location.href = withBase("/spin")}>Spin to Win</button>
               </div>
             )}

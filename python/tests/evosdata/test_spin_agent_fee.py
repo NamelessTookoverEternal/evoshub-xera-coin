@@ -62,8 +62,26 @@ class Q:
         if s.ord: m.sort(key=lambda r: str(r.get(s.ord[0]) or ""), reverse=s.ord[1])
         if s.lim: m = m[:s.lim]
         return types.SimpleNamespace(data=[dict(r) for r in m])
+RPC_FAIL = [False]          # make the payout functions fail (to test the retry)
+XERA_WALLET_OK = [True]     # False = the XERA wallet is not ACTIVE (spin_gift_credit_xera returns NULL)
+class _Rpc:
+    def __init__(s, name, params): s.name, s.p = name, params
+    def execute(s):
+        if RPC_FAIL[0]: raise Exception("database unavailable")
+        if s.name == "spin_gift_credit_xera":
+            if not XERA_WALLET_OK[0]: return types.SimpleNamespace(data=None)
+            if not any(x["reference"] == s.p["p_reference"] for x in DB["xera_gifts"]):   # idempotent on the reference
+                DB["xera_gifts"].append({"user_id": s.p["p_user_id"], "amount": float(s.p["p_amount"]), "reference": s.p["p_reference"]})
+            return types.SimpleNamespace(data=123.0)
+        if s.name == "customer_wallet_credit":
+            if not any(x["reference"] == s.p["p_reference"] for x in DB["wallet_credits"]):
+                DB["wallet_credits"].append({"user_id": s.p["p_user_id"], "amount": float(s.p["p_amount"]), "reference": s.p["p_reference"]})
+            return types.SimpleNamespace(data=1.0)
+        raise AssertionError("unexpected rpc " + s.name)
+DB["xera_gifts"], DB["wallet_credits"] = [], []
 class FakeSB:
     def table(s, t): return Q(t)
+    def rpc(s, name, params): return _Rpc(name, params)
 import supabase
 supabase.create_client = lambda *a, **k: FakeSB()
 
@@ -239,6 +257,143 @@ DB["spins"] = [x for x in DB["spins"] if not (x["user_id"] == 60 and x["spin_dat
 r = c.post("/spin", json={"user_id": 60}, headers=H(60)).json()
 ok(r["won"], "cooldown set to 0 = no limit")
 spin.WIN_COOLDOWN_DAYS = 7
+
+# =====================================================================
+print("SPIN: random gift slice")
+spin.pick_prize = real_pick
+spin._rng = random.Random(7)
+DB["spin_prizes"] = []
+DB["spin_settings"] = [{"id": 1, "gift_normal_pct": 4, "gift_boosted_pct": 4}]
+spin.refresh_config(force=True)
+ok(spin.GIFT_ODDS == [4.0, 4.0], "gift chances come from spin_settings")
+ok(spin.SEGMENTS[-2:] == [spin.GIFT, None] and len(spin.SEGMENTS) == 22, "the wheel gets a Random gift slice, then Try again, after the data prizes")
+ok(spin._labels()[-2:] == ["Random gift", "Try again"], "the page is told the slice is called Random gift")
+ok(spin.SEGMENTS[spin.segment_for(spin.GIFT)] == spin.GIFT and spin.SEGMENTS[spin.segment_for(None)] is None, "segment_for lands on the gift slice")
+data_n = sum(o[1] for o in spin.PRIZE_ODDS); data_b = sum(o[2] for o in spin.PRIZE_ODDS)
+ok(spin.pick_prize(False, 1e9, roll=data_n + 1) == spin.GIFT and spin.pick_prize(False, 1e9, roll=0.5) == 1 and spin.pick_prize(False, 1e9, roll=data_n + 4.5) is None,
+   "normal spin: the gift chance sits right after the data prizes")
+ok(spin.pick_prize(True, 1e9, roll=data_b + 1) == spin.GIFT, "boosted spin: gift chance after the boosted data prizes")
+ok(spin.pick_prize(False, 0.0, roll=data_n + 1) == spin.GIFT, "the daily GB cap does not stop a gift")
+DB["spin_settings"] = [{"id": 1, "gift_normal_pct": 99, "gift_boosted_pct": 4}]
+spin.refresh_config(force=True)
+ok(spin.GIFT_ODDS == [4.0, 4.0], "a gift chance that pushes the odds over 100% is refused, the working value stays")
+
+print("SPIN: gift amounts")
+spin._rng = random.Random(3)
+picks = [spin.pick_gift(0.0) for _ in range(6000)]
+xs = [p["amount"] for p in picks if p["type"] == "XERA"]; cs = [p["amount"] for p in picks if p["type"] == "CEDI"]
+ok(xs and all(float(a).is_integer() and 1 <= a <= 20 for a in xs) and min(xs) == 1 and max(xs) == 20, "XERA gift is a whole number from 1 to 20")
+ok(cs and all(0.10 <= a <= 1.00 and abs(a * 10 - round(a * 10)) < 1e-9 for a in cs) and min(cs) == 0.10 and max(cs) == 1.00, "wallet gift is GH₵0.10 to 1.00 in 0.10 steps")
+ok(0.46 < len(xs) / len(picks) < 0.54, f"about half the gifts are XERA (got {len(xs) / len(picks) * 100:.1f}%)")
+capped = [spin.pick_gift(19.8) for _ in range(500)]
+ok(all(p["type"] == "XERA" or 19.8 + p["amount"] <= 20.0 + 1e-9 for p in capped) and any(p["type"] == "XERA" for p in capped), "wallet gifts stop at the daily cap (GH₵20): the gift becomes XERA")
+spin.GIFT_CEDI_MAX = 2.00
+ok(any(p["type"] == "CEDI" and p["amount"] > 1.0 for p in (spin.pick_gift(0.0) for _ in range(2000))), "gift_cedi_max 2.00 allows up to GH₵2")
+spin.GIFT_CEDI_MAX = 1.00
+
+print("SPIN: gift is paid straight to the account")
+real_gift = spin.pick_gift
+for uid in (70, 71, 72, 73, 74, 75):
+    new_user(uid)
+for uid in (70, 71, 73, 74, 75):
+    DB["orders"].append({"id": 8000 + uid, "user_id": uid, "bundle": "1GB", "status": "paid", "source": None, "created_at": iso(now() - timedelta(days=30))})
+DB["orders"].append({"id": 8072, "user_id": 72, "bundle": "5GB", "status": "successful", "source": "spin", "created_at": iso(now())})   # a spin reward is not a purchase
+spin.pick_prize = lambda boosted, left, roll=None: spin.GIFT
+spin.pick_gift = lambda cedis=0.0: {"type": "XERA", "amount": 7}
+r = c.post("/spin", json={"user_id": 70}, headers=H(70)).json()
+ok(r["status"] == "ok" and not r["won"] and r["gift"] == {"type": "XERA", "amount": 7.0, "paid": True}, "XERA gift: answered as a gift, nothing to claim")
+ok(spin.SEGMENTS[r["segment_index"]] == spin.GIFT, "the wheel stops on the Random gift slice")
+row = [x for x in DB["spins"] if x["user_id"] == 70][-1]
+ok(row["status"] == "gifted" and row["gift_type"] == "XERA" and row["gift_amount"] == 7 and row["prize_gb"] is None, "the spin row records the gift")
+ok(DB["xera_gifts"] == [{"user_id": 70, "amount": 7.0, "reference": f"spin-gift:{row['id']}"}], "XERA credited once, on the reference spin-gift:<spin id>")
+r2 = c.post("/spin", json={"user_id": 70}, headers=H(70)).json()
+ok(r2["status"] == "already_spun" and len(DB["xera_gifts"]) == 1, "spinning again the same day pays nothing more")
+st = c.get("/spin/status?user_id=70", headers=H(70)).json()
+ok(st["today"]["gift"]["amount"] == 7.0 and not st["can_spin"], "status remembers today's gift")
+
+spin.pick_gift = lambda cedis=0.0: {"type": "CEDI", "amount": 0.6}
+r = c.post("/spin", json={"user_id": 71}, headers=H(71)).json()
+row71 = [x for x in DB["spins"] if x["user_id"] == 71][-1]
+ok(r["gift"] == {"type": "CEDI", "amount": 0.6, "paid": True} and DB["wallet_credits"] == [{"user_id": 71, "amount": 0.6, "reference": f"spin-gift:{row71['id']}"}],
+   "wallet gift: GH₵0.60 credited to the customer wallet once")
+
+spin.pick_gift = lambda cedis=0.0: {"type": "XERA", "amount": 7}
+r = c.post("/spin", json={"user_id": 72}, headers=H(72)).json()
+ok(r["gift"] is None and not r["won"] and spin.SEGMENTS[r["segment_index"]] is None, "no paid order (a spin reward does not count): lands on Try again, no gift")
+spin.GIFT_NEEDS_PURCHASE = False
+DB["spins"] = [x for x in DB["spins"] if not (x["user_id"] == 72 and x["spin_date"] == spin._today())]
+r = c.post("/spin", json={"user_id": 72}, headers=H(72)).json()
+ok(r["gift"] is not None, "gift_needs_purchase = false: anyone can win it")
+spin.GIFT_NEEDS_PURCHASE = True
+
+DB["spins"].append({"id": 960, "user_id": 73, "spin_date": "2000-01-01", "prize_gb": None, "status": "gifted", "gift_type": "XERA", "gift_amount": 5, "created_at": iso(now() - timedelta(days=2))})
+r = c.post("/spin", json={"user_id": 73}, headers=H(73)).json()
+ok(r["cooldown"] is True and r["gift"] is None, "won a gift 2 days ago: the one-win-per-7-days limit covers gifts too")
+
+print("SPIN: a gift that cannot be paid yet is retried")
+before = len(DB["xera_gifts"])
+spin.pick_gift = lambda cedis=0.0: {"type": "XERA", "amount": 9}
+RPC_FAIL[0] = True
+r = c.post("/spin", json={"user_id": 74}, headers=H(74)).json()
+ok(r["status"] == "ok" and r["gift"]["paid"] is False and [x for x in DB["spins"] if x["user_id"] == 74][-1]["status"] == "gift_pending", "payout fails: the spin is kept as gift_pending, the user is told it is on its way")
+RPC_FAIL[0] = False
+c.get("/spin/status?user_id=74", headers=H(74))
+ok([x for x in DB["spins"] if x["user_id"] == 74][-1]["status"] == "gifted" and len(DB["xera_gifts"]) == before + 1, "next visit pays it, exactly once")
+c.get("/spin/status?user_id=74", headers=H(74))
+ok(len(DB["xera_gifts"]) == before + 1, "...and visiting again pays nothing more")
+XERA_WALLET_OK[0] = False
+r = c.post("/spin", json={"user_id": 75}, headers=H(75)).json()
+ok(r["gift"]["type"] == "CEDI" and 0.10 <= r["gift"]["amount"] <= 1.0 and r["gift"]["paid"] and any(x["user_id"] == 75 for x in DB["wallet_credits"]),
+   "XERA wallet not active: the gift is paid as wallet money instead")
+XERA_WALLET_OK[0] = True
+spin.pick_gift = real_gift
+spin.pick_prize = real_pick
+spin._rng = random.SystemRandom()
+DB["spin_settings"] = []
+spin.apply_odds(list(spin.PRIZE_ODDS), gift=(0, 0))
+ok(spin.SEGMENTS[-2:] == [10, None] and len(spin.SEGMENTS) == 20, "gift chance 0 takes the slice off the wheel")
+
+# =====================================================================
+print("SPIN: opening hours")
+for uid in (80, 81):
+    new_user(uid)
+DB["spin_settings"] = [{"id": 1, "open_hour": 7, "close_hour": 20}]
+spin.refresh_config(force=True)
+real_now = spin._now
+day = now().replace(hour=0, minute=0, second=0, microsecond=0)
+def at(h, m=0): return day + timedelta(hours=h, minutes=m)
+spin.pick_prize = lambda boosted, left, roll=None: None
+ok((spin.OPEN_HOUR, spin.CLOSE_HOUR) == (7, 20), "opening hours come from spin_settings (7 to 20)")
+for (h, m, want) in [(6, 59, False), (7, 0, True), (12, 0, True), (19, 59, True), (20, 0, False), (23, 59, False)]:
+    spin._now = lambda h=h, m=m: at(h, m)
+    ok(spin.is_open() is want, f"{h:02d}:{m:02d} is {'open' if want else 'closed'}")
+spin._now = lambda: at(6, 30)
+r = c.post("/spin", json={"user_id": 80}, headers=H(80)).json()
+ok(r["status"] == "closed" and not r["can_spin"] and r["opens_at"] == at(7).isoformat() and not any(x["user_id"] == 80 for x in DB["spins"]),
+   "before 7:00 the wheel is closed: no spin is used, it says when it opens")
+s = c.get("/spin/status?user_id=80", headers=H(80)).json()
+ok(not s["can_spin"] and s["open"] is False and s["next_spin_at"] == at(7).isoformat() and (s["open_hour"], s["close_hour"]) == (7, 20), "status: closed, opens at 7:00")
+spin._now = lambda: at(21, 0)
+r = c.post("/spin", json={"user_id": 80}, headers=H(80)).json()
+ok(r["status"] == "closed" and r["opens_at"] == (at(7) + timedelta(days=1)).isoformat(), "after 8:00 PM it is closed until 7:00 AM tomorrow")
+spin._now = lambda: at(10, 0)
+s = c.get("/spin/status?user_id=80", headers=H(80)).json()
+ok(s["can_spin"] and s["open"] and s["closes_at"] == at(20).isoformat() and s["next_spin_at"] is None, "during the hours the wheel is open")
+r = c.post("/spin", json={"user_id": 80}, headers=H(80)).json()
+ok(r["status"] == "ok" and r["next_spin_at"] == (at(7) + timedelta(days=1)).isoformat(), "a spin works in the hours; the next one is tomorrow at 7:00 AM")
+spin._now = lambda: at(22, 0)
+s = c.get("/spin/status?user_id=80", headers=H(80)).json()
+ok(not s["can_spin"] and s["next_spin_at"] == (at(7) + timedelta(days=1)).isoformat(), "already spun today and now closed: next spin is tomorrow 7:00 AM")
+DB["spin_settings"] = [{"id": 1, "open_hour": 20, "close_hour": 7}]
+spin.refresh_config(force=True)
+ok((spin.OPEN_HOUR, spin.CLOSE_HOUR) == (7, 20), "opening hours that make no sense are ignored, the working hours stay")
+DB["spin_settings"] = [{"id": 1, "open_hour": 0, "close_hour": 24}]
+spin.refresh_config(force=True)
+spin._now = lambda: at(3, 0)
+ok(spin.is_open() and c.get("/spin/status?user_id=81", headers=H(81)).json()["can_spin"], "0 to 24 = always open")
+spin._now = real_now
+spin.pick_prize = real_pick
+DB["spin_settings"] = []
 
 # =====================================================================
 print("CLAIM: network rules, atomic, dispatch")
