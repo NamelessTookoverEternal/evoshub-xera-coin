@@ -1634,6 +1634,24 @@ def xera_discount_quote(request: Request, network: str = Query(..., min_length=2
 
 
 
+# All bundles in one go: called once when EVOSDATA opens, so choosing a bundle needs no further server call.
+# Read-only and only for what the screen shows; /orders/create and the wallet buy check everything again.
+@router.get("/xera-discount/quotes")
+@limiter.limit("20/minute")
+def xera_discount_quotes(request: Request, user_id: int = Query(..., ge=1)):
+    try:
+        cfg = xera_discount.load_config(supabase)
+        if not cfg["enabled"]:
+            return {"enabled": False}
+        require_user(request, user_id)
+        return xera_discount.quote_all(supabase, user_id, cfg)
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error("XERA DISCOUNT QUOTES ERROR: %s", str(e))
+        return {"unavailable": True}
+
+
 # =========================
 # CHECKERS: PRODUCTS (proxy — frontend never sees the DataMart API key)
 # =========================
@@ -3789,7 +3807,7 @@ def create_order(request: Request, data: CreateOrderRequest):
         if data.use_xera:
             if not data.user_id:
                 raise HTTPException(400, "Sign in to use your XERA discount.")
-            q = xera_discount.quote(supabase, data.user_id, price, network=data.network, bundle=data.bundle)
+            q = xera_discount.quote(supabase, data.user_id, price, network=data.network, bundle=data.bundle, fresh=True)
             if not q["eligible"]:
                 raise HTTPException(400, q["message"] or "The XERA discount is not available right now.")
             hold_ref = f"EVD-{uuid.uuid4().hex[:16].upper()}"

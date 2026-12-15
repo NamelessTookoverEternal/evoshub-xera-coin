@@ -116,7 +116,14 @@ def _room(price_d: Decimal, floor_cost: Decimal, cfg: dict) -> Decimal:
     return max(Decimal("0.00"), (price_d - min_final).quantize(CENT, ROUND_DOWN))
 
 
-def discount_limits(sb, network: Any, bundle: Any, price: Any, cfg: dict) -> tuple:
+def _cost_lookup(maps, which: str, sb, table: str, col: str, network: Any, bundle: Any) -> Optional[Decimal]:
+    """One bundle's cost / agent base price: from the in-memory `maps` (many bundles at once) or one query."""
+    if maps is not None:
+        return maps[which].get((str(network).upper(), str(bundle)))
+    return _lookup(sb, table, col, network, bundle)
+
+
+def discount_limits(sb, network: Any, bundle: Any, price: Any, cfg: dict, maps: Optional[dict] = None) -> tuple:
     """
     Returns (ceiling, margin_discount):
       margin_discount  the discount worked out from the REAL cost of the bundle (data_bundle_costs, DataMart's price):
@@ -128,11 +135,11 @@ def discount_limits(sb, network: Any, bundle: Any, price: Any, cfg: dict) -> tup
     price_d = _dec(price, Decimal("0")).quantize(CENT, ROUND_HALF_UP)
     if price_d <= 0:
         return Decimal("0.00"), None
-    real_cost = _lookup(sb, "data_bundle_costs", "cost", network, bundle)
+    real_cost = _cost_lookup(maps, "cost", sb, "data_bundle_costs", "cost", network, bundle)
     margin_discount = None
     if real_cost is not None:
         margin_discount = (_room(price_d, real_cost, cfg) * cfg["margin_share_pct"] / Decimal("100"))
-    agent_base = _lookup(sb, "base_prices", "cost_price", network, bundle)
+    agent_base = _cost_lookup(maps, "base", sb, "base_prices", "cost_price", network, bundle)
     if margin_discount is None and agent_base is not None and cfg.get("respect_agent_floor", True):
         # No real DataMart cost on file (Telecel / AirtelTigo today): the agent base price stands in for the cost,
         # so every network is guarded the same way and a discount can never push the sale under the agent price.
@@ -203,11 +210,17 @@ def _kyc_verified(sb, user_id: int) -> bool:
 # good answer for that user (up to _LOOKUP_STALE_SECONDS old) is used for the QUOTE only. place_hold() still checks
 # the real balance, so a stale answer can never let someone spend XERA they do not have.
 _LOOKUP_STALE_SECONDS = 90
+_LOOKUP_FRESH_SECONDS = 45     # a quote shown on screen may reuse an answer this young; an order never does (fresh=True)
 _lookup_cache: dict = {}
 
 
-def _lookup_user(sb, user_id: int):
-    """(verified, spendable) with one quick retry; falls back to a recent good answer if both tries fail."""
+def _lookup_user(sb, user_id: int, fresh: bool = False):
+    """(verified, spendable). Quotes reuse an answer under 45s old, orders (fresh=True) always ask the database.
+    One quick retry; falls back to a recent good answer if both tries fail."""
+    if not fresh:
+        hit = _lookup_cache.get(int(user_id))
+        if hit and time.monotonic() - hit[0] <= _LOOKUP_FRESH_SECONDS:
+            return hit[1], hit[2]
     last_exc = None
     for attempt in range(2):
         try:
@@ -229,13 +242,14 @@ def _lookup_user(sb, user_id: int):
 
 
 def quote(sb, user_id: Optional[int], price: Any, cfg: Optional[dict] = None,
-          network: Any = None, bundle: Any = None) -> dict:
+          network: Any = None, bundle: Any = None, maps: Optional[dict] = None,
+          user_status: Optional[tuple] = None, fresh: bool = False) -> dict:
     """
     What the user would get. Never raises for 'not eligible': returns eligible=False plus a
     reason and message so the page can show the normal price with a short note.
     """
     cfg = cfg or load_config(sb)
-    ceiling, margin_disc = discount_limits(sb, network, bundle, price, cfg)
+    ceiling, margin_disc = discount_limits(sb, network, bundle, price, cfg, maps)
     calc = compute(price, cfg, ceiling, margin_disc)
     out = {
         "enabled": bool(cfg["enabled"]),
@@ -265,7 +279,7 @@ def quote(sb, user_id: Optional[int], price: Any, cfg: Optional[dict] = None,
         out.update(reason="no_discount", message="No XERA discount on this bundle.")
         return out
     try:
-        verified, spendable = _lookup_user(sb, user_id)
+        verified, spendable = user_status if user_status is not None else _lookup_user(sb, user_id, fresh)
         if not verified:
             mult = cfg["unverified_multiplier"]
             if mult <= 0:
@@ -293,6 +307,60 @@ def quote(sb, user_id: Optional[int], price: Any, cfg: Optional[dict] = None,
     return out
 
 
+# ---- All bundles at once -------------------------------------------------------------------------------------
+# The shop asks for this ONCE when EVOSDATA opens (instead of once per bundle). It costs a handful of queries however
+# many bundles there are, and the answer is kept 60 seconds per user. It is only what the screen shows: the order
+# itself (create_order / wallet buy) always asks again with fresh=True and place_hold() checks the real balance.
+_BATCH_SECONDS = 60
+_batch_cache: dict = {}
+
+
+def _cost_map(sb, table: str, col: str) -> dict:
+    """{(NETWORK, bundle): cost}. Raises on a failed read: a half-loaded map would give wrong discounts."""
+    out: dict = {}
+    rows = sb.table(table).select(f"network,bundle,{col}").limit(5000).execute().data or []
+    for r in rows:
+        v = _dec(r.get(col), Decimal("0"))
+        if v > 0:
+            out[(str(r.get("network")).upper(), str(r.get("bundle")))] = v
+    return out
+
+
+def quote_all(sb, user_id: int, cfg: Optional[dict] = None) -> dict:
+    """{"enabled": bool, "quotes": {"MTN|1GB": <public quote>, ...}} for every bundle that has a discount.
+    {"unavailable": True} when it could not be worked out: the page then falls back to one quote per bundle."""
+    cfg = cfg or load_config(sb)
+    if not cfg["enabled"]:
+        return {"enabled": False}
+    uid = int(user_id)
+    hit = _batch_cache.get(uid)
+    if hit and time.monotonic() - hit[0] <= _BATCH_SECONDS:
+        return hit[1]
+    try:
+        status = _lookup_user(sb, uid)
+        prices = sb.table("prices").select("network,bundle,price").limit(5000).execute().data or []
+        maps = {"cost": _cost_map(sb, "data_bundle_costs", "cost"), "base": _cost_map(sb, "base_prices", "cost_price")}
+    except Exception as exc:
+        logger.warning("XERA DISCOUNT: all-bundles quote failed for user %s: %s", uid, exc)
+        return {"unavailable": True}
+    quotes = {}
+    for r in prices:
+        try:
+            net, bun = str(r["network"]).upper(), str(r["bundle"])
+            q = quote(sb, uid, float(r["price"]), cfg, network=net, bundle=bun, maps=maps, user_status=status)
+        except Exception as exc:
+            logger.warning("XERA DISCOUNT: skipped bundle %s: %s", r, exc)
+            continue
+        if q["reason"] == "no_discount":
+            continue
+        quotes[f"{net}|{bun}"] = public_quote(q)
+    out = {"enabled": True, "quotes": quotes}
+    if len(_batch_cache) > 2000:
+        _batch_cache.clear()
+    _batch_cache[uid] = (time.monotonic(), out)
+    return out
+
+
 def public_quote(q: dict) -> dict:
     """Quote without internal fields, safe to return to the browser."""
     return {k: v for k, v in q.items() if not k.startswith("_")}
@@ -310,6 +378,8 @@ def place_hold(sb, user_id: int, order_ref: str, q: dict, cfg: Optional[dict] = 
             "p_discount_ghs": str(calc["discount_ghs"]),
             "p_minutes": int(cfg["hold_minutes"]),
         }).execute()
+        _batch_cache.pop(int(user_id), None)      # the balance just changed: the saved answers are out of date
+        _lookup_cache.pop(int(user_id), None)
     except Exception as exc:
         text = str(exc)
         if "insufficient_balance" in text:

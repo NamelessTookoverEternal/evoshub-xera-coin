@@ -357,7 +357,7 @@ def pay_order(request: Request, data) -> dict:
     held = False
     discount_info = None
     if data.use_xera:
-        q = m.xera_discount.quote(db, user_id, price, network=data.network, bundle=data.bundle)
+        q = m.xera_discount.quote(db, user_id, price, network=data.network, bundle=data.bundle, fresh=True)
         if not q["eligible"]:
             raise HTTPException(400, q["message"] or "The XERA discount is not available right now.")
         try:

@@ -4,6 +4,7 @@ import { asset } from "../lib/basePath";
 import { getCachedPrices, subscribePrices, refreshPrices, startAutoRefresh } from "../lib/pricesStore";
 import LaneStrip from "../components/LaneStrip";
 import PayPopup from "../components/PayPopup";
+import { loadXeraQuotes, clearXeraQuotes, quoteKey } from "../lib/xeraQuotesStore";
 import { isGhanaPhone, toGhanaPhone, GHANA_ONLY_MSG } from "../lib/ghanaPhone";
 
 import FloatingSupport from "../components/FloatingSupport";
@@ -88,36 +89,51 @@ export default function Shop({ setPage } = {}) {
     return () => { cancelled = true; };
   }, [user_id]);
 
+  // EVOSDATA just opened: work out the discount for every bundle once, in the background.
+  useEffect(() => { if (user_id) loadXeraQuotes(user_id); }, [user_id]);
+
   useEffect(() => {
     setXeraQuote(null);
     if (!user_id || !network || !bundle || !(Number(bundlePrice) > 0)) { setXeraState("off"); return undefined; }
     setXeraState("loading");
     let cancelled = false;
     let timer = null;
-    const ask = async (tries) => {
+    const ask = async (tries, force) => {
       try {
-        const res = await API.get("/xera-discount/quote", {
-          params: { network, bundle, user_id },
-          headers: { "X-User-Token": localStorage.getItem("userToken") || "" },
-        });
+        let data = null;
+        // Normally the answer for every bundle was fetched once when EVOSDATA opened, so there is no wait here.
+        const all = await loadXeraQuotes(user_id, force);
         if (cancelled) return;
-        if (!res.data?.enabled) { setXeraState("off"); return; }
+        if (all) {
+          if (all.enabled === false) { setXeraState("off"); return; }
+          data = all.quotes?.[quoteKey(network, bundle)] || null;
+          if (!data) { setXeraState("off"); return; }         // no discount on this bundle
+        } else {
+          // The all-bundles answer was not available: ask for this one bundle, as before.
+          const res = await API.get("/xera-discount/quote", {
+            params: { network, bundle, user_id },
+            headers: { "X-User-Token": localStorage.getItem("userToken") || "" },
+          });
+          if (cancelled) return;
+          data = res.data;
+          if (!data?.enabled) { setXeraState("off"); return; }
+        }
         try { localStorage.setItem("evos_xera_seen", "1"); } catch { /* ignore */ }
-        setXeraQuote(res.data);
-        if (res.data.reason === "unavailable") {
+        setXeraQuote(data);
+        if (data.reason === "unavailable") {
           // The server could not look the discount up for a moment: ask again quietly (twice at most).
-          if (tries > 0) timer = setTimeout(() => ask(tries - 1), 3000);
+          if (tries > 0) timer = setTimeout(() => ask(tries - 1, true), 3000);
           else setXeraState("failed");
           return;
         }
         setXeraState("ready");
       } catch {
         if (cancelled) return;
-        if (tries > 0) timer = setTimeout(() => ask(tries - 1), 3000);
+        if (tries > 0) timer = setTimeout(() => ask(tries - 1, true), 3000);
         else setXeraState("failed");   // quote is optional: the normal price still works
       }
     };
-    ask(2);
+    ask(2, quoteTick > 0);
     return () => { cancelled = true; if (timer) clearTimeout(timer); };
   }, [user_id, network, bundle, bundlePrice, quoteTick]);
 
@@ -294,6 +310,7 @@ export default function Shop({ setPage } = {}) {
   });
 
   const doSubmit = async (method) => {
+    clearXeraQuotes();   // the XERA balance may change with this order: the saved answers must be asked again next time
     try {
       setPayPopup(false);
       setLoading(true);

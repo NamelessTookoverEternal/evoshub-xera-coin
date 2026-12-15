@@ -10,13 +10,20 @@ Rules (as agreed with the owner):
   * One spin per user per UTC day. The unique (user_id, spin_date) constraint on
     `spins` is the limit, so two simultaneous requests cannot both spin. It resets
     at 00:00 UTC, which is midnight in Ghana.
-  * The wheel alternates 1GB, Try again, 2GB, Try again ... 10GB, Try again.
-  * The SERVER picks the result. Odds per spin (see PRIZE_ODDS):
-        normal user ........ 1GB 1%, then 0.5% ... down to 10GB 0.05% (about 1 in 2,000)
-        after a 3GB+ buy ... 1GB 25%, bigger prizes unchanged
-    The boost is hidden: it is worked out here from the user's own orders and each
-    qualifying purchase boosts exactly one spin (spin_boost_orders).
-  * A daily cap on total GB given away (SPIN_DAILY_CAP_GB, default 50). Once it is
+  * The wheel alternates 1GB, Try again, 2GB, Try again ... up to the biggest prize.
+  * The SERVER picks the result. The prizes and their odds live in Supabase (table
+    `spin_prizes`, one row per prize, edited there with no deploy; `spin_settings` holds
+    the daily cap and the boost rule). The built-in defaults below are only used if
+    Supabase cannot be read:
+        normal user ........ 1GB 1%, 2GB 0.5%, 3GB 0.25%, 4GB 0.15%, 5GB 0.10%  = 2% win (2 in 100)
+        after a 3GB+ buy ... 1GB 25%, the rest unchanged                          = 26% win
+    Buyers therefore have far better odds than people who only spin. The boost is hidden:
+    it is worked out here from the user's own orders and each qualifying purchase boosts
+    exactly one spin (spin_boost_orders).
+  * One win per person per WIN_COOLDOWN_DAYS (default 7, spin_settings.win_cooldown_days, 0 = no limit): someone who
+    already won in that time can still spin, but the wheel lands on "Try again" and their boost is NOT used up.
+    This stops heavy buyers (boosted every day) from winning again and again.
+  * A daily cap on total GB given away (spin_settings.daily_cap_gb, default 50). Once it is
     reached the wheel can only land on "Try again" until the next UTC day.
   * A win must be claimed with a phone number and a network. Telecel/Vodafone
     bundles start at 10GB, so Telecel is only allowed for a 10GB prize.
@@ -40,6 +47,7 @@ import os
 import random
 import re
 import sys
+import time
 import uuid
 from datetime import datetime, timedelta, timezone
 from typing import Dict, List, Optional
@@ -56,23 +64,28 @@ logger = logging.getLogger("spin")
 # ============================================================================
 
 # (prize GB, % chance for a normal spin, % chance after a 3GB+ purchase)
+# DEFAULTS: the live values come from the Supabase table spin_prizes (see refresh_config below).
 PRIZE_ODDS = [
     (1, 1.00, 25.00),
     (2, 0.50, 0.50),
-    (3, 0.40, 0.40),
-    (4, 0.30, 0.30),
-    (5, 0.25, 0.25),
-    (6, 0.20, 0.20),
-    (7, 0.15, 0.15),
-    (8, 0.12, 0.12),
-    (9, 0.10, 0.10),
-    (10, 0.05, 0.05),
+    (3, 0.25, 0.25),
+    (4, 0.15, 0.15),
+    (5, 0.10, 0.10),
 ]
 
-# Wheel layout: 1GB, Try again, 2GB, Try again, ... 10GB, Try again (20 segments).
+# Wheel layout: 1GB, Try again, 2GB, Try again, ... (rebuilt whenever the odds change).
 SEGMENTS: List[Optional[int]] = []
-for _gb, _, _ in PRIZE_ODDS:
-    SEGMENTS += [_gb, None]
+
+
+def apply_odds(odds: list) -> None:
+    """Replace the prize table and rebuild the wheel (in place, so other code holding the lists sees it)."""
+    PRIZE_ODDS[:] = [(int(gb), float(n), float(b)) for gb, n, b in odds]
+    SEGMENTS[:] = []
+    for gb, _n, _b in PRIZE_ODDS:
+        SEGMENTS.extend([gb, None])
+
+
+apply_odds(list(PRIZE_ODDS))
 
 DAILY_CAP_GB = int(os.getenv("SPIN_DAILY_CAP_GB", "50"))
 BOOST_MIN_GB = 3             # a purchase of this size or more boosts the next spin
@@ -120,6 +133,54 @@ def _next_reset() -> str:
 def _parse_dt(raw: str) -> datetime:
     dt = datetime.fromisoformat(str(raw).replace("Z", "+00:00"))
     return dt if dt.tzinfo else dt.replace(tzinfo=timezone.utc)
+
+
+# ============================================================================
+# SETTINGS FROM SUPABASE (prizes, odds, daily cap, boost rule)
+# ============================================================================
+
+_CONFIG_TTL_SECONDS = 30
+_config_at = 0.0
+
+
+WIN_COOLDOWN_DAYS = 7
+
+
+def refresh_config(force: bool = False) -> None:
+    """Read spin_prizes / spin_settings (at most every 30s). A missing table, an empty table or an invalid
+    row keeps the settings already in use, so a bad edit can never break the wheel."""
+    global _config_at, DAILY_CAP_GB, BOOST_MIN_GB, BOOST_WINDOW_HOURS, WIN_COOLDOWN_DAYS
+    if not force and time.monotonic() - _config_at < _CONFIG_TTL_SECONDS:
+        return
+    _config_at = time.monotonic()
+    try:
+        db = _db()
+        odds = []
+        for r in db.table("spin_prizes").select("gb,normal_pct,boosted_pct,active").execute().data or []:
+            if r.get("active") is False:
+                continue
+            gb, n, b = int(r["gb"]), float(r.get("normal_pct") or 0), float(r.get("boosted_pct") or 0)
+            if gb <= 0 or n < 0 or b < 0:
+                raise ValueError(f"invalid prize row {r}")
+            odds.append((gb, n, b))
+        odds.sort()
+        if odds:
+            if sum(o[1] for o in odds) > 100 or sum(o[2] for o in odds) > 100:
+                raise ValueError("the odds add up to more than 100%")
+            apply_odds(odds)
+        rows = db.table("spin_settings").select("*").eq("id", 1).limit(1).execute().data or []
+        if rows:
+            row = rows[0]
+            if row.get("daily_cap_gb") is not None:
+                DAILY_CAP_GB = max(0, int(row["daily_cap_gb"]))
+            if row.get("boost_min_gb") is not None:
+                BOOST_MIN_GB = max(1, int(row["boost_min_gb"]))
+            if row.get("boost_window_hours") is not None:
+                BOOST_WINDOW_HOURS = max(1, int(row["boost_window_hours"]))
+            if row.get("win_cooldown_days") is not None:
+                WIN_COOLDOWN_DAYS = max(0, int(row["win_cooldown_days"]))
+    except Exception as exc:
+        logger.warning("SPIN: could not use the Supabase spin settings, keeping the current ones: %s", exc)
 
 
 # ============================================================================
@@ -214,6 +275,16 @@ def _find_boost_order(user_id: int) -> Optional[int]:
         if parse_gb(o.get("bundle")) >= BOOST_MIN_GB:
             return o["id"]
     return None
+
+
+def _won_recently(user_id: int) -> bool:
+    """True if this user already won a prize in the last WIN_COOLDOWN_DAYS days (claimed or not)."""
+    if WIN_COOLDOWN_DAYS <= 0:
+        return False
+    cutoff = (_now() - timedelta(days=WIN_COOLDOWN_DAYS)).isoformat()
+    rows = (_db().table("spins").select("id").eq("user_id", user_id)
+            .in_("status", ["won", "claimed", "expired"]).gte("created_at", cutoff).limit(1).execute().data or [])
+    return bool(rows)
 
 
 def _pending_prize(user_id: int) -> Optional[dict]:
@@ -318,6 +389,7 @@ def _labels() -> List[str]:
 @router.get("/status")
 def spin_status(request: Request, user_id: int):
     _main().require_user(request, user_id)
+    refresh_config()
     today = (_db().table("spins").select("id,prize_gb,status").eq("user_id", user_id)
              .eq("spin_date", _today()).limit(1).execute().data or [])
     return {
@@ -336,6 +408,7 @@ def do_spin(request: Request, body: SpinBody):
     m = _main()
     user_id = m.require_user(request, body.user_id)
     db = _db()
+    refresh_config()
 
     if not (db.table("users").select("id").eq("id", user_id).limit(1).execute().data):
         raise HTTPException(404, "User not found")
@@ -348,15 +421,18 @@ def do_spin(request: Request, body: SpinBody):
     if db.table("spins").select("id").eq("user_id", user_id).eq("spin_date", today).limit(1).execute().data:
         return already()
 
+    # Already won this week: the wheel still spins but lands on Try again, and the purchase boost is kept for later.
+    cooling = _won_recently(user_id)
+
     # Reserve the boost first: the primary key on order_id means one purchase boosts one spin.
-    boost_order = _find_boost_order(user_id)
+    boost_order = None if cooling else _find_boost_order(user_id)
     if boost_order is not None:
         try:
             db.table("spin_boost_orders").insert({"order_id": boost_order, "user_id": user_id}).execute()
         except Exception:
             boost_order = None   # lost a race for that order: spin unboosted
 
-    prize = pick_prize(boost_order is not None, DAILY_CAP_GB - _given_today_gb())
+    prize = None if cooling else pick_prize(boost_order is not None, DAILY_CAP_GB - _given_today_gb())
 
     try:
         ins = db.table("spins").insert({
@@ -390,6 +466,7 @@ def do_spin(request: Request, body: SpinBody):
         "segment_index": segment_for(prize),
         "networks": available_networks(prize) if prize else None,
         "next_reset_at": _next_reset(),
+        "cooldown": cooling,
     }
 
 

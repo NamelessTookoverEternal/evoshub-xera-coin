@@ -141,14 +141,31 @@ spin._rng = random.Random(42)
 n = sim(False); b = sim(True)
 print("   normal :", {k: round(v, 2) for k, v in sorted(n.items(), key=lambda x: (x[0] is None, x[0]))})
 print("   boosted:", {k: round(v, 2) for k, v in sorted(b.items(), key=lambda x: (x[0] is None, x[0]))})
+win_rate = 100 - n.get(None, 0)
+ok(1.8 < win_rate < 2.2, f"a normal spin wins about 2 in 100 (got {win_rate:.2f}%)")
 ok(0.85 < n[1] < 1.15, f"normal 1GB ~1% (got {n[1]:.2f}%)")
-ok(0.03 < n[10] < 0.07, f"10GB ~0.05% = about 1 in 2000 (got {n[10]:.3f}%)")
+ok(0.06 < n[5] < 0.14 and 10 not in n, f"5GB is the biggest prize at ~0.10% (got {n[5]:.3f}%)")
 ok(24 < b[1] < 26, f"boosted 1GB ~25% (got {b[1]:.2f}%)")
-ok(abs(b[10] - n[10]) < 0.04, "boost does not change the 10GB odds")
+ok(100 - b.get(None, 0) > 10 * win_rate, "a spin after a 3GB+ purchase wins many times more often than a normal spin")
+ok(abs(b[5] - n[5]) < 0.04, "boost does not change the 5GB odds")
 ok(spin.pick_prize(True, 0.0, roll=10) is None, "daily cap reached -> Try again even on a winning roll")
 ok(spin.pick_prize(True, 0.5, roll=10) is None and spin.pick_prize(True, 1, roll=10) == 1, "cap compares prize size to GB left")
-ok(len(spin.SEGMENTS) == 20 and spin.SEGMENTS[:4] == [1, None, 2, None] and spin.SEGMENTS[-2:] == [10, None], "wheel is 1GB, Try again, 2GB, Try again ... 10GB, Try again")
-ok(all(spin.SEGMENTS[spin.segment_for(g)] == g for g in range(1, 11)) and spin.SEGMENTS[spin.segment_for(None)] is None, "segment_for lands on the right slice")
+ok(len(spin.SEGMENTS) == 10 and spin.SEGMENTS[:4] == [1, None, 2, None] and spin.SEGMENTS[-2:] == [5, None], "wheel is 1GB, Try again, 2GB, Try again ... 5GB, Try again")
+ok(all(spin.SEGMENTS[spin.segment_for(g)] == g for g in range(1, 6)) and spin.SEGMENTS[spin.segment_for(None)] is None, "segment_for lands on the right slice")
+print("SPIN: settings come from Supabase")
+DB["spin_prizes"] = [{"gb": 1, "normal_pct": 3, "boosted_pct": 30, "active": True}, {"gb": 2, "normal_pct": 1, "boosted_pct": 1, "active": True},
+                     {"gb": 9, "normal_pct": 5, "boosted_pct": 5, "active": False}]
+DB["spin_settings"] = [{"id": 1, "daily_cap_gb": 7, "boost_min_gb": 2, "boost_window_hours": 24}]
+spin.refresh_config(force=True)
+ok(spin.PRIZE_ODDS == [(1, 3.0, 30.0), (2, 1.0, 1.0)] and spin.SEGMENTS == [1, None, 2, None], "prizes and wheel follow the spin_prizes table (inactive rows left out)")
+ok(spin.DAILY_CAP_GB == 7 and spin.BOOST_MIN_GB == 2 and spin.BOOST_WINDOW_HOURS == 24, "daily cap and boost rule follow spin_settings")
+DB["spin_prizes"] = [{"gb": 1, "normal_pct": 70, "boosted_pct": 30, "active": True}, {"gb": 2, "normal_pct": 40, "boosted_pct": 1, "active": True}]
+spin.refresh_config(force=True)
+ok(spin.PRIZE_ODDS == [(1, 3.0, 30.0), (2, 1.0, 1.0)], "odds adding up to more than 100% are refused, the working table stays")
+DB["spin_prizes"] = []; DB["spin_settings"] = []
+# the rest of this file tests claims for prizes up to 10GB: put the old wide wheel back for it
+spin.apply_odds([(1, 1.00, 25.00), (2, .5, .5), (3, .4, .4), (4, .3, .3), (5, .25, .25), (6, .2, .2), (7, .15, .15), (8, .12, .12), (9, .1, .1), (10, .05, .05)])
+spin.DAILY_CAP_GB, spin.BOOST_MIN_GB, spin.BOOST_WINDOW_HOURS = 50, 3, 48
 spin._rng = random.SystemRandom()
 
 # =====================================================================
@@ -204,6 +221,24 @@ r = c.post("/spin", json={"user_id": 4}, headers=H(4)).json()
 ok(not r["won"], "next winning roll is refused because the daily cap is reached")
 spin.DAILY_CAP_GB = 50
 DB["spins"] = [x for x in DB["spins"] if x["id"] != 900]
+
+# =====================================================================
+print("SPIN: one win per person per 7 days")
+new_user(60); new_user(61)
+DB["spins"].append({"id": 950, "user_id": 60, "spin_date": "2000-01-01", "prize_gb": 1, "status": "claimed", "created_at": iso(now() - timedelta(days=3))})
+DB["spins"].append({"id": 951, "user_id": 61, "spin_date": "2000-01-02", "prize_gb": 1, "status": "claimed", "created_at": iso(now() - timedelta(days=8))})
+DB["orders"].append({"id": 7001, "user_id": 60, "bundle": "5GB", "status": "paid", "source": None, "created_at": iso(now())})
+spin.pick_prize = lambda boosted, left, roll=None: real_pick(boosted, left, roll=0.0)   # always a winning roll
+r = c.post("/spin", json={"user_id": 60}, headers=H(60)).json()
+ok(r["status"] == "ok" and not r["won"] and r["cooldown"] is True, "won 3 days ago: the wheel lands on Try again even on a winning roll")
+ok(not any(b.get("order_id") == 7001 for b in DB["spin_boost_orders"]), "...and the purchase boost is not used up")
+r = c.post("/spin", json={"user_id": 61}, headers=H(61)).json()
+ok(r["won"] and r["cooldown"] is False, "won 8 days ago: can win again")
+spin.WIN_COOLDOWN_DAYS = 0
+DB["spins"] = [x for x in DB["spins"] if not (x["user_id"] == 60 and x["spin_date"] == spin._today())]
+r = c.post("/spin", json={"user_id": 60}, headers=H(60)).json()
+ok(r["won"], "cooldown set to 0 = no limit")
+spin.WIN_COOLDOWN_DAYS = 7
 
 # =====================================================================
 print("CLAIM: network rules, atomic, dispatch")
