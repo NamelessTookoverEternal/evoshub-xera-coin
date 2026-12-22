@@ -180,6 +180,11 @@ async def paystack_webhook(request: Request, x_paystack_signature: str = Header(
             raise HTTPException(status_code=502, detail="Could not verify the payment right now.")   # Paystack retries
         return {"ok": True, **result}
 
+    from xera import exchange
+    if exchange.is_exchange_reference((payload.get("data") or {}).get("reference", "")):
+        result = await run_in_threadpool(exchange.handle_paystack_webhook, raw_body, x_paystack_signature, payload)
+        return {"ok": True, **result}
+
     from xera import readiness
     if readiness.is_fee_reference((payload.get("data") or {}).get("reference", "")):
         try:

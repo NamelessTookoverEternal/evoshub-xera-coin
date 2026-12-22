@@ -26,6 +26,8 @@ from utils.rate_limit import limiter
 from utils.transient_retry import TransientRetryMiddleware
 from utils.xera_supabase import supabase
 from xera.routes import router as xera_router
+from xera.exchange import router as xera_exchange_router
+from xera.routes_admin_exchange import router as xera_admin_exchange_router
 from xera.routes_admin import router as xera_admin_router
 from xera.routes_admin_chain import router as xera_admin_chain_router
 from xera.routes_auth import router as xera_auth_router
@@ -144,6 +146,8 @@ app.include_router(xera_auth_router, prefix="/api/xera/auth", tags=["xera-auth"]
 app.include_router(xera_telegram_router, prefix="/api/xera/auth/telegram", tags=["xera-telegram"])
 app.include_router(xera_notify_router, prefix="/api/xera/notify", tags=["xera-notify"])
 app.include_router(xera_router, prefix="/api/xera", tags=["xera"])
+app.include_router(xera_exchange_router, prefix="/api/xera", tags=["xera-exchange"])
+app.include_router(xera_admin_exchange_router, prefix="/api/admin/xera/exchange", tags=["xera-admin-exchange"])
 app.include_router(xera_admin_router, prefix="/api/admin/xera", tags=["xera-admin"])
 app.include_router(xera_admin_chain_router, prefix="/api/admin/xera/pilot", tags=["xera-admin-pilot"])
 app.include_router(xera_chain_router, prefix="/api/xera", tags=["xera-chain"])
