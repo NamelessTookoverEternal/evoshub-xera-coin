@@ -6,6 +6,7 @@ from fastapi import APIRouter, Header, HTTPException, Request
 from pydantic import BaseModel, Field
 
 from main import supabase, limiter
+from xera.exchange import rpc_json
 from xera.admin_auth import AdminTokenInvalid, require_active_admin
 
 router = APIRouter(include_in_schema=False)
@@ -21,7 +22,7 @@ def _admin(authorization: str) -> int:
 
 
 def _change(name: str, params: dict):
-    res = supabase.rpc(f"xera_exchange_admin_{name}", params).execute().data
+    res = rpc_json(f"xera_exchange_admin_{name}", params)
     if not res["ok"]:
         if res["error"] == "permission_denied":
             raise HTTPException(status_code=403, detail="You do not have permission for this change.")

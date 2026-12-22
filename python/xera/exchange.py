@@ -39,8 +39,20 @@ _ERRORS = {
 }
 
 
+def rpc_json(function: str, params: dict):
+    """Call a Postgres function and return its JSON as is.
+
+    supabase-py's .rpc().execute() insists the reply is a list of rows and raises "JSON could not be generated" for the
+    single JSON object these functions return. Posting to the same REST endpoint directly avoids that."""
+    r = supabase.postgrest.session.post(f"rpc/{function}", json=params)
+    if not r.is_success:
+        logger.error("XERA exchange %s failed: %s %s", function, r.status_code, r.text[:300])
+        raise HTTPException(status_code=500, detail="Something went wrong. Please try again.")
+    return r.json()
+
+
 def _rpc(name: str, params: dict):
-    return supabase.rpc(f"xera_exchange_{name}", params).execute().data
+    return rpc_json(f"xera_exchange_{name}", params)
 
 
 def _fail(code: str):

@@ -45,8 +45,18 @@ class Query:
         return types.SimpleNamespace(data=json.loads(out))
 
 
+class _Session:
+    """Mimics the REST call the app makes (POST rpc/<function>) and answers from the real test database."""
+    def post(self, path, json=None):  # noqa: A002
+        fn = path.removeprefix("rpc/")
+        args = ", ".join(f"{k} => {lit(v)}" for k, v in (json or {}).items())
+        data = globals()["json"].loads(sql(f"SELECT {fn}({args})"))
+        return types.SimpleNamespace(is_success=True, status_code=200, text="", json=lambda: data)
+
+
 class PgSupabase:
     table = staticmethod(Query)
+    postgrest = types.SimpleNamespace(session=_Session())
 
     def rpc(self, fn, params):
         args = ", ".join(f"{k} => {lit(v)}" for k, v in params.items())
