@@ -1,6 +1,7 @@
 """Central administration API (mounted at /api/admin/central). Every route checks permissions in the central tables.
 Only the owner can grant access or decide approval requests; those rules are enforced inside the SQL functions."""
 import asyncio
+import logging
 
 from fastapi import APIRouter, BackgroundTasks, Header, HTTPException, Request
 from pydantic import BaseModel, Field
@@ -9,6 +10,7 @@ from main import supabase, limiter
 from xera import central_authz as authz
 from xera.exchange import rpc_json
 
+logger = logging.getLogger(__name__)
 router = APIRouter(include_in_schema=False)
 
 
@@ -119,7 +121,16 @@ class AssignBody(BaseModel):
 @limiter.limit("20/minute")
 def assign(request: Request, body: AssignBody, authorization: str = Header(default="")):
     uid = authz.admin_id(authorization)
-    return authz.result_or_http(rpc_json("admin_assign", {"p_actor": uid, "p_username": body.username, "p_role": body.role}))
+    # Called directly so a database failure can be shown to the admin and logged in full.
+    try:
+        r = supabase.postgrest.session.post("rpc/admin_assign", json={"p_actor": uid, "p_username": body.username, "p_role": body.role})
+    except Exception as exc:  # noqa: BLE001
+        logger.exception("admin_assign request failed")
+        raise HTTPException(status_code=502, detail=f"Could not reach the database: {type(exc).__name__}: {exc}"[:300])
+    if not r.is_success:
+        logger.error("admin_assign failed: %s %s", r.status_code, r.text[:500])
+        raise HTTPException(status_code=500, detail=f"Database said {r.status_code}: {r.text[:300]}")
+    return authz.result_or_http(r.json())
 
 
 @router.get("/summary")
