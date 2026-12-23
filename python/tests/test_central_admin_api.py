@@ -103,7 +103,7 @@ def test_approved_reprocess_runs_and_failures_are_recorded(api, monkeypatch):
     from xera import central_authz
     ran = []
     monkeypatch.setitem(central_authz.EXECUTORS, "evosdata.reprocess", lambda r: ran.append(r["payload"]) or {"ok": 1})
-    sql(f"SELECT admin_grant_role({OWNER}, {DATA}, 'legacy_admin')")
+    sql(f"SELECT admin_grant_role({OWNER}, {DATA}, 'dashxera_admin')")
     req = api.post("/api/admin/central/requests", json={"action_type": "evosdata.reprocess", "payload": {"order_ids": [5, 6]}}, headers=hdr(DATA)).json()["request"]
     assert req["status"] == "pending" and central_authz.process_approvals() == 0 and ran == []
     api.post(f"/api/admin/central/approvals/{req['id']}/decide", json={"approve": True}, headers=hdr(OWNER))

@@ -52,20 +52,41 @@ def roles(request: Request, authorization: str = Header(default="")):
 @router.get("/users")
 @limiter.limit("30/minute")
 def users(request: Request, authorization: str = Header(default="")):
+    """Everyone with admin access (signed-in switch on, a role, or a per-area level), with their names."""
     authz.require(authorization, "admin:users:view")
     ur = supabase.table("admin_user_roles").select("user_id,role_id,granted_at").is_("revoked_at", "null").execute().data
     ua = supabase.table("admin_user_access").select("user_id,product,level").execute().data
-    ids = sorted({r["user_id"] for r in ur} | {r["user_id"] for r in ua})
-    names = {}
+    agents = supabase.table("admin_agents").select("user_id").eq("is_active", True).execute().data
+    ids = sorted({r["user_id"] for r in ur + ua + agents})
+    info = {}
     if ids:
         for u in supabase.table("users").select("id,username,full_name").in_("id", ids).execute().data:
-            names[u["id"]] = u.get("full_name") or u.get("username")
-    out = {i: {"user_id": i, "name": names.get(i), "roles": [], "access": {}} for i in ids}
+            info[u["id"]] = u
+    out = {i: {"user_id": i, "username": info.get(i, {}).get("username"), "full_name": info.get(i, {}).get("full_name"),
+               "roles": [], "access": {}} for i in ids}
     for r in ur:
         out[r["user_id"]]["roles"].append(r["role_id"])
     for a in ua:
         out[a["user_id"]]["access"][a["product"]] = a["level"]
     return {"users": list(out.values())}
+
+
+@router.get("/search")
+@limiter.limit("30/minute")
+def search(request: Request, q: str = "", authorization: str = Header(default="")):
+    """Owner only: find any account by username or name, to give it a role."""
+    uid = authz.admin_id(authorization)
+    if not authz.is_owner(uid):
+        raise HTTPException(status_code=403, detail="Only the owner can search accounts.")
+    q = "".join(ch for ch in q if ch.isalnum() or ch in " _.-").strip()[:40]
+    if len(q) < 2:
+        return {"users": []}
+    found = {}
+    for column in ("username", "full_name"):
+        rows = supabase.table("users").select("id,username,full_name").ilike(column, f"%{q}%").limit(10).execute().data
+        for u in rows:
+            found[u["id"]] = {"user_id": u["id"], "username": u.get("username"), "full_name": u.get("full_name")}
+    return {"users": list(found.values())[:10]}
 
 
 @router.post("/roles/grant")
@@ -87,6 +108,25 @@ def revoke(request: Request, body: RoleBody, authorization: str = Header(default
 def set_access(request: Request, body: AccessBody, authorization: str = Header(default="")):
     uid = authz.admin_id(authorization)
     return authz.result_or_http(rpc_json("admin_set_access", {"p_actor": uid, "p_target": body.user_id, "p_product": body.product, "p_level": body.level}))
+
+
+class AssignBody(BaseModel):
+    username: str = Field(min_length=1, max_length=60)
+    role: str = Field(max_length=60)
+
+
+@router.post("/assign")
+@limiter.limit("20/minute")
+def assign(request: Request, body: AssignBody, authorization: str = Header(default="")):
+    uid = authz.admin_id(authorization)
+    return authz.result_or_http(rpc_json("admin_assign", {"p_actor": uid, "p_username": body.username, "p_role": body.role}))
+
+
+@router.get("/summary")
+@limiter.limit("30/minute")
+def summary(request: Request, authorization: str = Header(default="")):
+    authz.require(authorization, "reports:summary:view")
+    return rpc_json("admin_summary", {})
 
 
 @router.get("/audit")

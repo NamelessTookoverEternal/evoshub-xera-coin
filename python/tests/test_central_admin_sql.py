@@ -98,7 +98,7 @@ def test_exchange_table_follows_central_roles():
 
 
 def test_reprocess_needs_owner_or_waits_one_hour():
-    grant(DATA, "legacy_admin")
+    grant(DATA, "dashxera_admin")
     r = j(f"SELECT admin_submit_request({DATA}, 'evosdata.reprocess', '{{\"order_ids\":[1]}}')")
     assert r["ok"] and r["request"]["status"] == "pending" and r["request"]["auto_approve_at"]
     rid = r["request"]["id"]
@@ -110,7 +110,7 @@ def test_reprocess_needs_owner_or_waits_one_hour():
 
 
 def test_owner_can_reject_a_reprocess_before_it_runs():
-    grant(DATA, "legacy_admin")
+    grant(DATA, "dashxera_admin")
     rid = j(f"SELECT admin_submit_request({DATA}, 'evosdata.reprocess', '{{}}')")["request"]["id"]
     assert j(f"SELECT admin_decide_request({OWNER}, {rid}, false, 'no')")["request"]["status"] == "rejected"
     sql(f"UPDATE admin_approval_requests SET auto_approve_at = now() - interval '1 minute' WHERE id = {rid}")
@@ -118,9 +118,9 @@ def test_owner_can_reject_a_reprocess_before_it_runs():
 
 
 def test_auto_approval_is_cancelled_if_submitter_lost_access():
-    grant(DATA, "legacy_admin")
+    grant(DATA, "dashxera_admin")
     rid = j(f"SELECT admin_submit_request({DATA}, 'evosdata.reprocess', '{{}}')")["request"]["id"]
-    j(f"SELECT admin_revoke_role({OWNER}, {DATA}, 'legacy_admin')")
+    j(f"SELECT admin_revoke_role({OWNER}, {DATA}, 'dashxera_admin')")
     sql(f"UPDATE admin_approval_requests SET auto_approve_at = now() - interval '1 minute' WHERE id = {rid}")
     assert sql("SELECT status FROM admin_auto_approve_due()") == "cancelled"
 

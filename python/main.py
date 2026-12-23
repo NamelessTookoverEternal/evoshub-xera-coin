@@ -87,6 +87,9 @@ class CatchAllErrorsMiddleware(BaseHTTPMiddleware):
             return JSONResponse(status_code=500, content={"detail": "Internal server error"})
 # Added BEFORE the catch-all so it sits inside it: a dropped idle DB connection on a read-only GET is
 # retried once instead of surfacing as a 500; anything else still reaches the catch-all below.
+# Innermost, so CORS headers still reach a refused admin request.
+from xera.admin_guard import admin_guard
+app.middleware("http")(admin_guard)
 app.add_middleware(TransientRetryMiddleware)
 app.add_middleware(CatchAllErrorsMiddleware)
 _allowed_origins = [

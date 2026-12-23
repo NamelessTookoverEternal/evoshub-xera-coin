@@ -32,6 +32,18 @@ class Query:
         self.where += f" AND {k} = {lit(v)}"
         return self
 
+    def ilike(self, k, v):
+        self.where += f" AND {k} ILIKE {lit(v)}"
+        return self
+
+    def in_(self, k, values):
+        self.where += f" AND {k} IN ({', '.join(lit(v) for v in values) or 'NULL'})"
+        return self
+
+    def is_(self, k, _null):
+        self.where += f" AND {k} IS NULL"
+        return self
+
     def order(self, col, desc=False):
         self.tail += f" ORDER BY {col} {'DESC' if desc else ''}"
         return self
