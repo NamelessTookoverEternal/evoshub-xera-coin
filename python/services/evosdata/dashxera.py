@@ -1846,13 +1846,34 @@ def _reprocess_one(order_id: int, payload: ReprocessRequest, actor: str) -> dict
         lock.release()
 
 
+def _queue_reprocess(request: Request, order_ids: List[int], payload: "ReprocessRequest", actor: str):
+    """Owner reprocesses straight away. Everyone else only submits a request: the owner reviews it first, and it
+    runs by itself after the review window (1 hour) if the owner has not rejected it. Nothing is dispatched here."""
+    if request is None:  # direct Python call (internal scripts); HTTP always passes a request
+        return None
+    from xera import central_authz as authz
+    uid = authz.admin_id(request.headers.get("Authorization", ""))
+    if authz.is_owner(uid):
+        return None
+    res = authz.result_or_http(authz.rpc_json("admin_submit_request", {
+        "p_actor": uid, "p_type": "evosdata.reprocess",
+        "p_payload": {"order_ids": order_ids, "force": payload.force, "provider": payload.provider, "actor_name": actor}}))
+    return {"status": True, "queued": True, "request_id": res["request"]["id"],
+            "message": "Sent to the owner for review. It runs by itself after 1 hour unless the owner rejects it."}
+
+
 @router.post("/reprocess/{order_id}")
 def dashxera_reprocess(
     order_id: int,
     payload: Optional[ReprocessRequest] = None,
     actor: str = Depends(require_dashxera_admin),
+    request: Request = None,
 ):
-    return {"status": True, **_reprocess_one(order_id, payload or ReprocessRequest(), actor)}
+    body = payload or ReprocessRequest()
+    queued = _queue_reprocess(request, [order_id], body, actor)
+    if queued:
+        return queued
+    return {"status": True, **_reprocess_one(order_id, body, actor)}
 
 
 class BulkReprocessRequest(BaseModel):
@@ -1865,6 +1886,7 @@ class BulkReprocessRequest(BaseModel):
 def dashxera_reprocess_bulk(
     payload: BulkReprocessRequest,
     actor: str = Depends(require_dashxera_admin),
+    request: Request = None,
 ):
     order_ids = list(dict.fromkeys(payload.order_ids))
     if not order_ids:
@@ -1873,6 +1895,9 @@ def dashxera_reprocess_bulk(
         raise HTTPException(400, "Reprocess at most 50 orders at a time")
 
     single = ReprocessRequest(provider=payload.provider, force=payload.force)
+    queued = _queue_reprocess(request, order_ids, single, actor)
+    if queued:
+        return queued
     results = []
     for order_id in order_ids:
         # Each order is re-read and re-checked inside _reprocess_one, so a long

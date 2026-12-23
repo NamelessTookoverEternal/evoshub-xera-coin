@@ -50,7 +50,14 @@ class _Session:
     def post(self, path, json=None):  # noqa: A002
         fn = path.removeprefix("rpc/")
         args = ", ".join(f"{k} => {lit(v)}" for k, v in (json or {}).items())
-        data = globals()["json"].loads(sql(f"SELECT {fn}({args})"))
+        if fn in ("admin_auto_approve_due", "admin_claim_approved"):  # set-returning: PostgREST answers with an array
+            out = sql(f"SELECT COALESCE(jsonb_agg(to_jsonb(t)), '[]') FROM {fn}({args}) t")
+        elif fn == "admin_finish_request":  # void: PostgREST answers with null
+            sql(f"SELECT {fn}({args})")
+            out = "null"
+        else:
+            out = sql(f"SELECT to_jsonb({fn}({args}))")
+        data = globals()["json"].loads(out)
         return types.SimpleNamespace(is_success=True, status_code=200, text="", json=lambda: data)
 
 

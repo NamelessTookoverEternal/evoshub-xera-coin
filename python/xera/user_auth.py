@@ -27,7 +27,7 @@ import json
 import os
 import time
 
-_TOKEN_TTL_SECONDS = 24 * 60 * 60  # 24h — matches a mining session's own lifetime
+_TOKEN_TTL_SECONDS = 5 * 24 * 60 * 60  # 5 days: one sign-in covers the XERA app and the whole ecosystem (they share this login)
 
 
 def _secret() -> bytes:
