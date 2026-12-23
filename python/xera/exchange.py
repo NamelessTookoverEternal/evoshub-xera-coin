@@ -17,6 +17,8 @@ from main import supabase, limiter
 from xera.user_auth import verify_user_token, XeraTokenInvalid
 from xera.payments.base import PaymentProviderError
 
+from utils.transient_retry import is_transient_connection_error
+
 logger = logging.getLogger(__name__)
 router = APIRouter()
 
@@ -39,12 +41,28 @@ _ERRORS = {
 }
 
 
+# A pooled connection that Supabase already closed fails on first use ("Server disconnected"), usually before the
+# request is processed. Only functions that are reads or safe to repeat are retried; trades and approvals are not.
+_RETRY_SAFE = frozenset({
+    "admin_has_permission", "admin_is_owner", "admin_access_level", "admin_my_permissions", "admin_summary",
+    "admin_assign", "admin_grant_role", "admin_set_access", "xera_exchange_status",
+})
+
+
 def rpc_json(function: str, params: dict):
     """Call a Postgres function and return its JSON as is.
 
     supabase-py's .rpc().execute() insists the reply is a list of rows and raises "JSON could not be generated" for the
     single JSON object these functions return. Posting to the same REST endpoint directly avoids that."""
-    r = supabase.postgrest.session.post(f"rpc/{function}", json=params)
+    attempts = 3 if function in _RETRY_SAFE else 1
+    for attempt in range(attempts):
+        try:
+            r = supabase.postgrest.session.post(f"rpc/{function}", json=params)
+            break
+        except Exception as exc:  # noqa: BLE001
+            if attempt + 1 >= attempts or not is_transient_connection_error(exc):
+                raise
+            logger.warning("Retrying %s after a dropped connection: %r", function, exc)
     if not r.is_success:
         logger.error("XERA exchange %s failed: %s %s", function, r.status_code, r.text[:300])
         raise HTTPException(status_code=500, detail="Something went wrong. Please try again.")

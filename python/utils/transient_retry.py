@@ -34,7 +34,7 @@ def is_transient_connection_error(exc: BaseException) -> bool:
 class TransientRetryMiddleware:
     """
     Pure ASGI middleware (not BaseHTTPMiddleware: that cannot safely run the inner app twice).
-    Retries a GET/HEAD once, and only if no part of a response has been sent yet.
+    Retries a GET/HEAD up to twice, and only if no part of a response has been sent yet.
     """
 
     def __init__(self, app):
@@ -53,10 +53,13 @@ class TransientRetryMiddleware:
                 started = True
             await send(message)
 
-        try:
-            await self.app(scope, receive, tracking_send)
-        except Exception as exc:
-            if started or not is_transient_connection_error(exc):
-                raise
-            print(f"Retrying {scope.get('method')} {scope.get('path')} once after a dropped connection: {exc!r}")
-            await self.app(scope, receive, send)
+        # A burst of stale pooled connections can fail more than once in a row; each failed connection is dropped from
+        # the pool, so a third try normally gets a fresh one.
+        for attempt in range(3):
+            try:
+                await self.app(scope, receive, tracking_send if attempt == 0 else send)
+                return
+            except Exception as exc:
+                if started or attempt == 2 or not is_transient_connection_error(exc):
+                    raise
+                print(f"Retrying {scope.get('method')} {scope.get('path')} after a dropped connection: {exc!r}")
