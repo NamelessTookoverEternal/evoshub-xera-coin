@@ -65,17 +65,26 @@ def api(monkeypatch):
     return TestClient(app)
 
 
-def test_only_the_owner_reads_the_security_log(api):
-    sql(f"SELECT admin_grant_role({OWNER}, {ADM}, 'legacy_admin')")
-    sql(f"SELECT admin_grant_role({OWNER}, {INV}, 'investor')")
+def test_every_admin_role_reads_the_log_but_the_investor_does_not(api):
     assert api.get("/api/admin/central/security", headers=hdr(OWNER)).status_code == 200
-    assert api.get("/api/admin/central/security", headers=hdr(ADM)).status_code == 403
+    roles = [r.strip() for r in sql("SELECT id FROM admin_roles WHERE id NOT IN ('owner', 'investor') ORDER BY id").splitlines() if r.strip()]
+    assert {"legacy_admin", "dashxera_admin", "support", "finance", "admin"} <= set(roles)
+    for role in roles:
+        sql("ALTER TABLE admin_audit_log DISABLE TRIGGER USER")
+        sql(f"SELECT admin_grant_role({OWNER}, {ADM}, '{role}')")
+        sql("ALTER TABLE admin_audit_log ENABLE TRIGGER USER")
+        assert api.get("/api/admin/central/security", headers=hdr(ADM)).status_code == 200, role
+        sql(f"SELECT admin_revoke_role({OWNER}, {ADM}, '{role}')")
+    sql(f"SELECT admin_grant_role({OWNER}, {INV}, 'investor')")
     assert api.get("/api/admin/central/security", headers=hdr(INV)).status_code == 403
 
 
-def test_owner_can_hand_viewing_to_another_admin(api):
-    sql(f"SELECT admin_set_access({OWNER}, {ADM}, 'defensecore', 'view')")
-    assert api.get("/api/admin/central/security", headers=hdr(ADM)).status_code == 200
+def test_viewing_is_read_only_and_a_non_admin_is_refused(api):
+    sql(f"SELECT admin_grant_role({OWNER}, {ADM}, 'legacy_admin')")
+    me = api.get("/api/admin/central/me", headers=hdr(ADM)).json()
+    assert "security:events:view" in me["permissions"] and me["access"]["defensecore"] == "view"
+    assert api.post("/api/admin/central/assign", json={"username": "u102", "role": "support"}, headers=hdr(ADM)).status_code == 403
+    assert api.get("/api/admin/central/security", headers=hdr(99999)).status_code == 403   # an id with no admin role
 
 
 def test_log_merges_sources_and_counts_by_level(api):
