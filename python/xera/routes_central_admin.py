@@ -2,6 +2,7 @@
 Only the owner can grant access or decide approval requests; those rules are enforced inside the SQL functions."""
 import asyncio
 import logging
+from datetime import datetime, timedelta, timezone
 
 from fastapi import APIRouter, BackgroundTasks, Header, HTTPException, Request
 from pydantic import BaseModel, Field
@@ -9,6 +10,7 @@ from pydantic import BaseModel, Field
 from main import supabase, limiter
 from xera import central_authz as authz
 from xera.exchange import rpc_json
+from xera.security_log import AREAS, LEVELS
 
 logger = logging.getLogger(__name__)
 router = APIRouter(include_in_schema=False)
@@ -131,6 +133,80 @@ def assign(request: Request, body: AssignBody, authorization: str = Header(defau
         logger.error("admin_assign failed: %s %s", r.status_code, r.text[:500])
         raise HTTPException(status_code=500, detail=f"Database said {r.status_code}: {r.text[:300]}")
     return authz.result_or_http(r.json())
+
+
+# ---------------- DefenseCore: the security log ----------------
+# One list from three sources: the new security log (sign-ins, failures, lockouts), the admin audit trail (who changed
+# what) and the XERA security events. Nothing sensitive is returned: no addresses, no metadata, no tokens.
+_NOTICE_ACTIONS = {"role_assigned", "role_granted", "role_revoked", "access_changed", "request_approved", "request_rejected",
+                   "request_decided", "developer_reviewed", "developer_approved", "developer_rejected"}
+_XERA_WARN_WORDS = ("REJECT", "DUPLICATE", "FAIL", "BLOCK", "INVALID", "DENIED")
+
+
+def _ts(value) -> datetime:
+    try:
+        d = datetime.fromisoformat(str(value).replace("Z", "+00:00"))
+        return d if d.tzinfo else d.replace(tzinfo=timezone.utc)
+    except ValueError:
+        return datetime.min.replace(tzinfo=timezone.utc)
+
+
+def _words(text: str) -> str:
+    t = str(text or "").replace("_", " ").replace(".", " ").strip()
+    return (t[:1].upper() + t[1:].lower()) if t else ""
+
+
+@router.get("/security")
+@limiter.limit("30/minute")
+def security(request: Request, hours: int = 24, level: str = "", area: str = "", limit: int = 100, authorization: str = Header(default="")):
+    authz.require(authorization, "security:events:view")
+    hours = max(1, min(hours, 168))
+    limit = max(1, min(limit, 200))
+    since = (datetime.now(timezone.utc) - timedelta(hours=hours)).isoformat()
+    events = []
+
+    for r in supabase.table("security_events").select("id,at,level,area,event,detail,actor_user_id").gte("at", since).order("at", desc=True).limit(500).execute().data or []:
+        events.append({"key": f"s{r['id']}", "at": r["at"], "level": r["level"], "area": r["area"], "title": r["event"], "detail": r["detail"], "user_id": r.get("actor_user_id")})
+
+    for r in supabase.table("admin_audit_log").select("id,at,actor,action,product,target").gte("at", since).order("id", desc=True).limit(200).execute().data or []:
+        action = str(r.get("action") or "")
+        target = str(r.get("target") or "")
+        events.append({"key": f"a{r['id']}", "at": r["at"], "level": "notice" if action in _NOTICE_ACTIONS else "info", "area": "admin_activity",
+                       "title": _words(action), "detail": "", "user_id": r.get("actor"),
+                       "_target_user": int(target) if r.get("product") == "central" and target.isdigit() else None,
+                       "_what": "" if r.get("product") == "central" else " ".join(x for x in (str(r.get("product") or ""), target) if x)[:200]})
+
+    try:
+        for r in supabase.table("xera_security_events").select("id,created_at,event_type,user_id").gte("created_at", since).order("created_at", desc=True).limit(200).execute().data or []:
+            et = str(r.get("event_type") or "")
+            events.append({"key": f"x{r['id']}", "at": r["created_at"], "level": "warning" if any(w in et.upper() for w in _XERA_WARN_WORDS) else "info",
+                           "area": "identity", "title": _words(et), "detail": "XERA account event", "user_id": r.get("user_id")})
+    except Exception:  # noqa: BLE001  the XERA table may not exist yet
+        logger.warning("security: XERA events not readable")
+
+    stats = {lv: 0 for lv in LEVELS}
+    for e in events:
+        stats[e["level"]] = stats.get(e["level"], 0) + 1
+    areas = {a: 0 for a in AREAS}
+    for e in events:
+        areas[e["area"]] = areas.get(e["area"], 0) + 1
+
+    shown = [e for e in events if (not level or e["level"] == level) and (not area or e["area"] == area)]
+    shown.sort(key=lambda e: _ts(e["at"]), reverse=True)
+    shown = shown[:limit]
+
+    names = {}
+    ids = sorted({i for e in shown for i in (e.get("user_id"), e.get("_target_user")) if i})
+    if ids:
+        for u in supabase.table("users").select("id,username").in_("id", ids).execute().data or []:
+            names[u["id"]] = u.get("username")
+    for e in shown:
+        tu, what = e.pop("_target_user", None), e.pop("_what", None)
+        if what is not None:
+            e["detail"] = what or (f"Account @{names[tu]}" if tu in names and names[tu] else (f"Account {tu}" if tu else ""))
+        uid = e.pop("user_id", None)
+        e["who"] = f"@{names[uid]}" if uid in names and names[uid] else (f"user {uid}" if uid else "")
+    return {"hours": hours, "stats": stats, "areas": areas, "events": shown}
 
 
 @router.get("/summary")

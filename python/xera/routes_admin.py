@@ -37,6 +37,7 @@ from xera.admin_auth import (
     _DUMMY_HASH,
 )
 from xera.config import get_config, get_mining_config, get_allocations
+from xera.security_log import log_event
 
 logger = logging.getLogger(__name__)
 router = APIRouter(include_in_schema=False)
@@ -106,6 +107,7 @@ def admin_login(request: Request, data: AdminLoginRequest):
     if not user or not password_ok:
         record_failure(f"id:{identifier}")
         record_failure(f"ip:{ip}")
+        log_event("warning", "identity", "Failed admin sign-in", "Wrong password" if user else "No such account", actor=(user or {}).get("id"), ip=ip)
         return {"status": "invalid_credentials"}
 
     agent_res = supabase.table("admin_agents").select("is_active").eq("user_id", user["id"]).limit(1).execute()
@@ -113,12 +115,14 @@ def admin_login(request: Request, data: AdminLoginRequest):
     if not agent or not agent.get("is_active"):
         record_failure(f"id:{identifier}")
         record_failure(f"ip:{ip}")
+        log_event("warning", "identity", "Sign-in refused: not an admin", "Correct password on an account without admin access", actor=user["id"], ip=ip)
         return {"status": "not_authorized"}
 
     clear_failures(f"id:{identifier}")
     clear_failures(f"ip:{ip}")
 
     token = make_admin_token(user["id"])
+    log_event("info", "identity", "Admin sign-in", "Admin session started", actor=user["id"], ip=ip)
     return {"status": "ok", "token": token, "user": {"id": user["id"], "username": user.get("username")}}
 
 

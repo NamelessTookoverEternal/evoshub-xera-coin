@@ -54,6 +54,7 @@ from utils.supabase_admin import (
     insert_admin_chat_message,
 )
 from utils.rate_limit import get_client_ip, limiter
+from xera.security_log import log_event
 
 router = APIRouter()
 
@@ -119,6 +120,12 @@ async def admin_login(request: Request, data: AdminLoginRequest):
     if not user or not password_ok:
         record_failure(f"id:{identifier}")
         record_failure(f"ip:{ip}")
+        # Only whether the account exists is recorded, never what was typed.
+        log_event("warning", "identity", "Failed admin sign-in", "Wrong password" if user else "No such account",
+                  actor=(user or {}).get("id"), ip=ip)
+        if is_locked(f"id:{identifier}")[0]:
+            log_event("high", "identity", "Sign-in blocked after repeated failures", "Five failed attempts in 15 minutes",
+                      actor=(user or {}).get("id"), ip=ip)
         return {"status": "invalid_credentials"}
 
     agent = await get_admin_agent(user["id"])
@@ -129,12 +136,14 @@ async def admin_login(request: Request, data: AdminLoginRequest):
         # authorization" pattern lockout exists to slow down.
         record_failure(f"id:{identifier}")
         record_failure(f"ip:{ip}")
+        log_event("warning", "identity", "Sign-in refused: not an admin", "Correct password on an account without admin access", actor=user["id"], ip=ip)
         return {"status": "not_authorized"}
 
     clear_failures(f"id:{identifier}")
     clear_failures(f"ip:{ip}")
 
     token = make_admin_token(user["id"])
+    log_event("info", "identity", "Admin sign-in", "Admin session started", actor=user["id"], ip=ip)
     return {"status": "ok", "token": token, "user": _agent_profile(user, agent)}
 
 
