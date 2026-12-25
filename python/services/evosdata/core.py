@@ -5727,7 +5727,7 @@ async def agent_buy_data(request: Request, payload: AgentBuyDataRequest):
 async def public_agent_store(request: Request, agent_id: int):
     try:
         user = supabase.table("users") \
-            .select("id,username,full_name,store_name,store_logo,role,agent_status") \
+            .select("id,username,full_name,store_name,store_logo,role,agent_status,store_whatsapp,store_phone,store_email") \
             .eq("id", agent_id).limit(1).execute()
         if not user.data:
             return {"status": "error", "message": "Store not found"}
@@ -5785,6 +5785,12 @@ async def public_agent_store(request: Request, agent_id: int):
             # Base64 data URI of the agent's uploaded logo, or None if they
             # never set one — frontend falls back to the default EVOS logo.
             "logo":       u.get("store_logo") or None,
+            # Support contacts the agent chose to show customers (any may be empty).
+            "contacts": {
+                "whatsapp": u.get("store_whatsapp") or "",
+                "phone":    u.get("store_phone") or "",
+                "email":    u.get("store_email") or "",
+            },
             "prices":     bundles,
             "checkers":   checkers
         }
@@ -5819,6 +5825,59 @@ async def save_store_name(request: Request, payload: dict):
     except Exception as e:
         logger.error("SAVE STORE NAME ERROR: %s", str(e))
         return {"error": "Failed to save store name"}
+
+
+@router.get("/agent/store-contacts/{agent_id}")
+@limiter.limit("30/minute")
+async def get_store_contacts(request: Request, agent_id: int, _: int = Depends(require_agent)):
+    try:
+        res = supabase.table("users").select("store_whatsapp, store_phone, store_email").eq("id", agent_id).limit(1).execute()
+        if not res.data:
+            return {"error": "Agent not found"}
+        r = res.data[0]
+        return {"whatsapp": r.get("store_whatsapp") or "", "phone": r.get("store_phone") or "", "email": r.get("store_email") or ""}
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error("GET STORE CONTACTS ERROR: %s", str(e))
+        return {"error": "Failed to load contacts"}
+
+
+@router.post("/agent/store-contacts")
+@limiter.limit("10/minute")
+async def save_store_contacts(request: Request, payload: dict):
+    try:
+        try:
+            agent_id = int(payload.get("agent_id"))
+        except (ValueError, TypeError):
+            return {"error": "Invalid agent_id"}
+        token = request.headers.get("X-Agent-Token", "")
+        if not token or not verify_agent_token(token, agent_id):
+            raise HTTPException(status_code=403, detail="Forbidden")
+
+        out = {}
+        for key, col in (("whatsapp", "store_whatsapp"), ("phone", "store_phone")):
+            raw = str(payload.get(key) or "").strip()
+            if not raw:
+                out[col] = None
+                continue
+            try:
+                out[col] = ghana_phone(raw)
+            except ValueError:
+                label = "WhatsApp" if key == "whatsapp" else "Call"
+                return {"error": f"{label} number must be a valid Ghana number, e.g. 0551234567"}
+        email = str(payload.get("email") or "").strip().lower()
+        if email and (len(email) > 120 or not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", email)):
+            return {"error": "Enter a valid email address"}
+        out["store_email"] = email or None
+
+        supabase.table("users").update(out).eq("id", agent_id).execute()
+        return {"status": "success", "whatsapp": out["store_whatsapp"] or "", "phone": out["store_phone"] or "", "email": out["store_email"] or ""}
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error("SAVE STORE CONTACTS ERROR: %s", str(e))
+        return {"error": "Failed to save contacts"}
 
 
 @router.get("/agent/store-name/{agent_id}")
