@@ -36,6 +36,19 @@ def quote(base_price, xera_discount=0, surcharge_percent=None) -> dict:
             "surcharge_percent": float(pct)}
 
 
+def discounted_paystack(list_price, final_price, surcharge_percent=None) -> float:
+    """Paystack price for an XERA-discounted bundle. The 3% payment fee is added to the discounted price, but the
+    customer must never pay more than the normal table price: the fee eats at most HALF of the discount.
+    List 34.50, discount 0.60 -> wallet 33.90; Paystack 34.92 would be dearer than 34.50, so it becomes 34.20
+    (a 0.30 discount). A big discount keeps more: 5.50 - 0.50 -> wallet 5.00, Paystack 5.15."""
+    lst, fin = _money(list_price), _money(final_price)
+    plain = Decimal(str(quote(fin, 0, surcharge_percent)["paystack"]))
+    disc = max(lst - fin, Decimal("0.00"))
+    cap = (lst - disc / 2).quantize(CENT, rounding=ROUND_HALF_UP)       # keeps at least half of the discount
+    price = min(plain, cap, lst - CENT) if disc > 0 else plain
+    return float(max(price, fin))                                        # never below the wallet price
+
+
 def wallet_options(base_price, xera_discount, balance) -> dict:
     q = quote(base_price, xera_discount)
     bal = _money(balance or 0)

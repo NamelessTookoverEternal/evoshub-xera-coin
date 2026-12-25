@@ -3816,7 +3816,7 @@ def create_order(request: Request, data: CreateOrderRequest):
             except xera_discount.DiscountError as de:
                 hold_ref = None
                 raise HTTPException(400, de.message)
-            charge_price = pay_pricing.quote(q["final_price"])["paystack"]
+            charge_price = pay_pricing.discounted_paystack(q["list_price"], q["final_price"])
             paystack_body["amount"] = int(round(charge_price * 100))     # exact pesewas, no float rounding
             paystack_body["reference"] = hold_ref
             discount_info = xera_discount.public_quote(q)

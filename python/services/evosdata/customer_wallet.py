@@ -178,7 +178,7 @@ def wallet_quote(request: Request, user_id: int, network: str, bundle: str):
             final = float(q["final_price"])
             wfinal = wallet_price(final, cost)
             out.update(xera=m.xera_discount.public_quote(q), discounted_price=final, wallet_price_with_xera=wfinal,
-                       paystack_price_with_xera=pricing.quote(wfinal)["paystack"],
+                       paystack_price_with_xera=pricing.discounted_paystack(price, wfinal),
                        enough_with_xera=balance + 1e-9 >= wfinal, shortfall_with_xera=round(max(wfinal - balance, 0), 2))
     except Exception as exc:                       # the discount is optional: the full-price answer still stands
         logger.warning("wallet quote: XERA quote unavailable: %s", exc)

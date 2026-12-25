@@ -37,3 +37,12 @@ def test_no_withdraw_route():
 def test_xera_choice_is_saved_on_the_account():
     paths = {(r.path, tuple(sorted(r.methods))) for r in cw.router.routes}
     assert ("/wallet/xera-pref", ("GET",)) in paths and ("/wallet/xera-pref", ("POST",)) in paths
+
+
+def test_xera_paystack_never_dearer_than_table_price():
+    from services.evosdata import pricing
+    assert pricing.discounted_paystack(34.50, 33.90) == 34.20          # 0.60 discount, fee eats half
+    assert pricing.discounted_paystack(5.50, 5.00) == 5.15             # big discount keeps more
+    for lst, fin in [(34.5, 33.9), (5.5, 5.0), (20, 19.5), (100, 99.0), (10, 9.99)]:
+        p = pricing.discounted_paystack(lst, fin)
+        assert fin <= p <= lst
