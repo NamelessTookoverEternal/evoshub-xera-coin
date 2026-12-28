@@ -24,7 +24,7 @@ def _remaining_mining_days(mining_cfg: dict) -> int:
     if not end:
         return DEFAULT_MINING_PERIOD_DAYS
     end_date = date.fromisoformat(end) if isinstance(end, str) else end
-    return max((end_date - date.today()).days, 1)
+    return max((end_date - datetime.now(timezone.utc).date()).days, 1)
 
 
 def current_rate() -> dict:

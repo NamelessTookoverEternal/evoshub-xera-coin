@@ -3,7 +3,7 @@ EVOS Data Services routes, served by the Hub backend.
 
 Everything is mounted at /api/evosdata (no collisions with Hub or XERA routes):
     core router      services/evosdata/core.py   (orders, wallet, Paystack, providers, auth, admin)
-    + spin, agent-fee, DashXera admin dashboard, EVOXERA WhatsApp bot
+    + spin, gift day, agent-fee, DashXera admin dashboard, EVOXERA WhatsApp bot
 
 Webhook ALIASES: provider/Paystack/WhatsApp webhooks are also registered at their
 historical root paths (/webhook/*, /whatsapp/*, /ussd) so that pointing
@@ -84,7 +84,7 @@ def mount_evosdata(app: FastAPI, prefix: str = PREFIX) -> bool:
     # Optional modules: a failure in one must never take the API down (as before).
     mount = _Mount(app, router)
     module_status = {}
-    for name in ("dashxera", "evoxera_bot", "spin", "agent_fee", "customer_wallet", "lanes"):
+    for name in ("dashxera", "evoxera_bot", "spin", "agent_fee", "customer_wallet", "lanes", "gift_day"):
         try:
             __import__(f"services.evosdata.{name}", fromlist=["install"]).install(mount)
             module_status[name] = "ok"
