@@ -39,6 +39,7 @@ const SECTIONS = [
   { id: "agents", label: "Agents", icon: "◎" },
   { id: "providers", label: "Providers", icon: "◇" },
   { id: "wallet", label: "DataMart Wallet", icon: "◐" },
+  { id: "stock", label: "Stock Switches", icon: "⏻" },
   { id: "incidents", label: "Incidents", icon: "△" },
   { id: "ecosystem", label: "Ecosystem Sales", icon: "◈" },
   { id: "audit", label: "Reprocessing / Audit", icon: "✓" },
@@ -90,6 +91,7 @@ export default function DashXera() {
   });
   const [identifierDraft, setIdentifierDraft] = useState("");
   const [passwordDraft, setPasswordDraft] = useState("");
+  const [showPw, setShowPw] = useState(false);
   const [loginBusy, setLoginBusy] = useState(false);
   const [loginError, setLoginError] = useState("");
   const [authed, setAuthed] = useState(false);
@@ -109,6 +111,8 @@ export default function DashXera() {
   const [audit, setAudit] = useState(null);
   const [wallet, setWallet] = useState(null);
   const [walletBusy, setWalletBusy] = useState(false);
+  const [stockSw, setStockSw] = useState(null);
+  const [stockBusy, setStockBusy] = useState("");
 
   const [ordersPage, setOrdersPage] = useState(1);
   const [undispatchedPage, setUndispatchedPage] = useState(1);
@@ -170,6 +174,9 @@ export default function DashXera() {
         }
         if (section === "wallet") {
           tasks.push(call("/admin/dashxera/datamart-wallet").then(setWallet));
+        }
+        if (section === "stock") {
+          tasks.push(call("/admin/dashxera/stock-switches").then(setStockSw));
         }
         if (section === "ecosystem") {
           tasks.push(call(`/admin/dashxera/ecosystem?days=${days}`).then(setEcosystem));
@@ -285,6 +292,39 @@ export default function DashXera() {
     }
   };
 
+  const toggleStock = async (network, bundle, out) => {
+    const label = bundle ? `${network} ${String(bundle).toUpperCase()}` : `ALL ${network}`;
+    if (out && !bundle && !window.confirm(`Switch ${label} OFF? Customers won't be able to buy any ${network} bundle until you switch it back on.`)) return;
+    const key = `${network}|${bundle}`;
+    setStockBusy(key);
+    try {
+      const data = await call("/admin/dashxera/stock-switches", {
+        method: "POST",
+        body: JSON.stringify({ network, bundle, out }),
+      });
+      setStockSw(data);
+      flash(`${label} is now ${out ? "OFF (out of stock)" : "ON"}`);
+    } catch (err) {
+      flash(err.message || "Could not change the switch", "warn");
+    } finally {
+      setStockBusy("");
+    }
+  };
+
+  const clearStock = async () => {
+    if (!window.confirm("Turn every owner switch back ON?")) return;
+    setStockBusy("clear");
+    try {
+      const data = await call("/admin/dashxera/stock-switches/clear", { method: "POST" });
+      setStockSw(data);
+      flash("All owner switches are back ON");
+    } catch (err) {
+      flash(err.message || "Could not clear the switches", "warn");
+    } finally {
+      setStockBusy("");
+    }
+  };
+
   const refreshWallet = async () => {
     setWalletBusy(true);
     try {
@@ -331,7 +371,9 @@ export default function DashXera() {
         method: "POST",
         body: JSON.stringify({ force: false, provider }),
       });
-      if (res.outcome === "success") {
+      if (res.queued) {
+        flash(res.message);
+      } else if (res.outcome === "success") {
         flash(`Order ${orderId} dispatched via ${res.provider} — ${res.provider_ref}`);
         setProviderChoice((prev) => {
           const next = { ...prev };
@@ -361,8 +403,12 @@ export default function DashXera() {
           provider: bulkProvider || undefined,
         }),
       });
-      const parts = Object.entries(res.summary || {}).map(([k, v]) => `${v} ${k}`);
-      flash(`${selected.length} orders: ${parts.join(", ")}`);
+      if (res.queued) {
+        flash(res.message);
+      } else {
+        const parts = Object.entries(res.summary || {}).map(([k, v]) => `${v} ${k}`);
+        flash(`${selected.length} orders: ${parts.join(", ")}`);
+      }
       setSelected([]);
       setBulkProvider("");
       await load(true);
@@ -411,14 +457,27 @@ export default function DashXera() {
             value={identifierDraft}
             onChange={(e) => setIdentifierDraft(e.target.value)}
           />
-          <input
-            style={styles.input}
-            type="password"
-            autoComplete="current-password"
-            placeholder="Password"
-            value={passwordDraft}
-            onChange={(e) => setPasswordDraft(e.target.value)}
-          />
+          <div style={{ position: "relative" }}>
+            <input
+              style={{ ...styles.input, width: "100%", boxSizing: "border-box", paddingRight: 46 }}
+              type={showPw ? "text" : "password"}
+              autoComplete="current-password"
+              placeholder="Password"
+              value={passwordDraft}
+              onChange={(e) => setPasswordDraft(e.target.value)}
+            />
+            <button
+              type="button"
+              onClick={() => setShowPw((v) => !v)}
+              aria-label={showPw ? "Hide password" : "Show password"}
+              aria-pressed={showPw}
+              style={{ position: "absolute", right: 4, top: "50%", transform: "translateY(-50%)", width: 40, height: 40, border: 0, background: "none", color: "#8d9ab8", cursor: "pointer", display: "grid", placeItems: "center", borderRadius: 10, padding: 0 }}
+            >
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                {showPw ? (<><path d="M3 3l18 18" /><path d="M10.6 6.1A9.8 9.8 0 0 1 12 6c5 0 8.5 4.2 9.5 6-.4.8-1.3 2.1-2.7 3.3" /><path d="M6.2 7.7C4.2 9 2.9 10.9 2.5 12c1 1.8 4.5 6 9.5 6 1.5 0 2.8-.4 4-1" /><path d="M9.9 10a3 3 0 0 0 4.1 4.1" /></>) : (<><path d="M2.5 12C3.5 10.2 7 6 12 6s8.5 4.2 9.5 6c-1 1.8-4.5 6-9.5 6s-8.5-4.2-9.5-6z" /><circle cx="12" cy="12" r="3" /></>)}
+              </svg>
+            </button>
+          </div>
           <button style={styles.primaryBtn} type="submit" disabled={loginBusy}>
             {loginBusy ? "Signing in…" : "Sign in"}
           </button>
@@ -970,6 +1029,62 @@ export default function DashXera() {
                 attribution. {providers.unattributed_note}
               </div>
             )}
+          </>
+        )}
+
+        {/* ====================================================== STOCK SWITCHES */}
+        {section === "stock" && (
+          <>
+            <Panel title="Stock switches"
+                   note={`${stockSw?.off_count ?? 0} switched off by you`}>
+              <div style={styles.caveat}>
+                Turn a whole network or a single bundle OFF to mark it out of stock everywhere (website, store, bot).
+                This works together with the automatic DataMart wallet check: a bundle is sold only when both allow it.
+              </div>
+              {stockSw?.off_count > 0 && (
+                <div style={{ marginTop: 12 }}>
+                  <button style={styles.primaryBtnSmall} onClick={clearStock} disabled={stockBusy === "clear"}>
+                    Turn everything back on
+                  </button>
+                </div>
+              )}
+            </Panel>
+
+            {(stockSw?.networks || []).map((n) => (
+              <Panel key={n.network}
+                     title={`${n.network} — ${n.owner_out ? "OFF (you)" : `${n.bundles_total - n.bundles_off} of ${n.bundles_total} on sale`}`}
+                     note={n.owner_out ? "Whole network switched off" : ""}>
+                <div style={{ marginBottom: 12 }}>
+                  <button style={styles.primaryBtnSmall}
+                          onClick={() => toggleStock(n.network, "", !n.owner_out)}
+                          disabled={stockBusy === `${n.network}|`}>
+                    {n.owner_out ? `Switch ${n.network} ON` : `Switch ${n.network} OFF`}
+                  </button>
+                </div>
+                <TableWrap min={460}>
+                  <thead><tr><Th>Bundle</Th><ThNum>Price</ThNum><Th>State</Th><Th></Th></tr></thead>
+                  <tbody>
+                    {n.bundles.map((b) => (
+                      <tr key={b.bundle}>
+                        <Td>{String(b.bundle).toUpperCase()}</Td>
+                        <TdNum>{cedi(b.price)}</TdNum>
+                        <Td style={{ color: b.available ? "#4ade80" : "#f87171" }}>
+                          {b.available ? "Available" : b.reason === "owner_switch" ? "Out: you" : "Out: wallet"}
+                        </Td>
+                        <Td>
+                          <button style={styles.primaryBtnSmall}
+                                  onClick={() => toggleStock(n.network, b.bundle, !b.owner_out)}
+                                  disabled={stockBusy === `${n.network}|${b.bundle}`}>
+                            {b.owner_out ? "Turn on" : "Turn off"}
+                          </button>
+                        </Td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </TableWrap>
+              </Panel>
+            ))}
+            {!stockSw?.networks?.length && <Empty>No bundles found.</Empty>}
           </>
         )}
 

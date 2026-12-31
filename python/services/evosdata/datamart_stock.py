@@ -44,6 +44,8 @@ _PRICE_TTL = 30          # seconds the price table is cached per process
 _lock = threading.Lock()
 _wallet_cache: Dict = {"ts": 0.0, "row": None}
 _price_cache: Dict = {"ts": 0.0, "map": {}}
+_owner_cache: Dict = {"ts": 0.0, "set": frozenset()}
+_OWNER_TTL = 10.0
 _refresh_lock = threading.Lock()
 RECHECK_MIN_GAP = float(os.getenv("DATAMART_RECHECK_MIN_GAP_SECONDS", "10"))
 RECHECK_SETTLE = 2.0     # seconds to let DataMart finish debiting before reading
@@ -251,6 +253,95 @@ def routed_providers() -> Optional[Dict[str, List[str]]]:
     return mp
 
 
+# ============================================================================
+# OWNER SWITCHES (a network or one bundle turned OFF by hand from the owner dashboard)
+# Table stock_overrides(network, bundle, out). bundle = "" means the whole network.
+# Works TOGETHER with the automatic wallet check: a bundle sells only if both agree.
+# Fails open: if the table cannot be read nothing is switched off by this layer.
+# ============================================================================
+
+def owner_switched_off() -> frozenset:
+    """{(NETWORK, bundle_or_"")} currently switched off by the owner (cached ~10 s)."""
+    now = time.time()
+    with _lock:
+        if now - _owner_cache["ts"] < _OWNER_TTL:
+            return _owner_cache["set"]
+    try:
+        rows = _db().table("stock_overrides").select("network, bundle, out").eq("out", True).execute().data or []
+        cur = frozenset((norm_network(r.get("network")), norm_bundle(r.get("bundle"))) for r in rows)
+    except Exception as exc:
+        logger.warning("STOCK: couldn't read stock_overrides (%s): owner switches not applied", exc)
+        with _lock:
+            _owner_cache["ts"] = now
+            return _owner_cache["set"]            # keep the last good answer
+    with _lock:
+        _owner_cache["set"] = cur
+        _owner_cache["ts"] = now
+    return cur
+
+
+def owner_out(network, bundle) -> bool:
+    off = owner_switched_off()
+    if not off:
+        return False
+    net = norm_network(network)
+    return (net, "") in off or (net, norm_bundle(bundle)) in off
+
+
+def set_owner_switch(network: str, bundle: str, out: bool, actor: str = "admin") -> dict:
+    """Turn a whole network (bundle="") or one bundle off/on. Raises ValueError for an unknown network/bundle."""
+    net = norm_network(network)
+    bun = norm_bundle(bundle)
+    prices = reference_prices()
+    if not net or not any(k[0] == net for k in prices):
+        raise ValueError("Unknown network")
+    if bun and (net, bun) not in prices:
+        raise ValueError("Unknown bundle")
+    if out:
+        _db().table("stock_overrides").upsert(
+            {"network": net, "bundle": bun, "out": True, "updated_by": actor[:60], "updated_at": _now().isoformat()},
+            on_conflict="network,bundle").execute()
+    else:
+        _db().table("stock_overrides").delete().eq("network", net).eq("bundle", bun).execute()
+    with _lock:
+        _owner_cache["ts"] = 0.0                  # take effect on the next request
+    return {"network": net, "bundle": bun, "out": bool(out)}
+
+
+def clear_owner_switches() -> int:
+    n = len(owner_switched_off())
+    _db().table("stock_overrides").delete().eq("out", True).execute()
+    with _lock:
+        _owner_cache["ts"] = 0.0
+    return n
+
+
+def switches_status() -> dict:
+    """Everything the owner dashboard needs: each network, its bundles, and why each is on or off."""
+    wallet = get_wallet()
+    prices = reference_prices()
+    routes = routed_providers()
+    off = owner_switched_off()
+    nets: Dict[str, dict] = {}
+    for (net, bun), price in prices.items():
+        n = nets.setdefault(net, {"network": net.upper(), "owner_out": (net, "") in off, "bundles": []})
+        status, reason = _decide(net, bun, wallet, prices, routes)
+        n["bundles"].append({
+            "bundle": bun.upper(), "price": price,
+            "owner_out": (net, bun) in off,
+            "available": purchasable(status),
+            "reason": reason,
+        })
+    out = []
+    for net in sorted(nets):
+        n = nets[net]
+        n["bundles"].sort(key=lambda r: _capacity(r["bundle"].lower()))
+        n["bundles_total"] = len(n["bundles"])
+        n["bundles_off"] = sum(1 for b in n["bundles"] if b["owner_out"] or n["owner_out"])
+        out.append(n)
+    return {"networks": out, "off_count": len(off)}
+
+
 def _decide(network, bundle, wallet, prices, routes) -> tuple:
     """(status, reason). The single decision used by listings, admin and checkout.
 
@@ -262,6 +353,8 @@ def _decide(network, bundle, wallet, prices, routes) -> tuple:
     - otherwise the wallet either covers the price or it doesn't
     """
     net = norm_network(network)
+    if owner_out(net, bundle):
+        return STATUS_OUT, "owner_switch"        # the owner switched it off by hand
     if routes is None:
         return STATUS_UNKNOWN, "routes_unreadable"
     chain = routes.get(net) or []

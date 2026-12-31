@@ -2040,6 +2040,51 @@ def dashxera_datamart_wallet_refresh(actor: str = Depends(require_dashxera_admin
 
 
 # ============================================================================
+# STOCK SWITCHES (owner turns a network / bundle off by hand)
+# ============================================================================
+
+class StockSwitchBody(BaseModel):
+    network: str = Field(..., min_length=1, max_length=40)
+    bundle: str = Field("", max_length=40)     # "" = the whole network
+    out: bool
+
+
+@router.get("/stock-switches")
+def dashxera_stock_switches(_: str = Depends(require_dashxera_admin)):
+    from services.evosdata import datamart_stock
+    return {"status": True, **datamart_stock.switches_status()}
+
+
+@router.post("/stock-switches")
+def dashxera_stock_switch_set(body: StockSwitchBody, actor: str = Depends(require_dashxera_admin)):
+    from services.evosdata import datamart_stock
+    try:
+        res = datamart_stock.set_owner_switch(body.network, body.bundle, body.out, actor=actor)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    except Exception as exc:
+        logger.error("DASHXERA: stock switch failed: %s", exc)
+        raise HTTPException(status_code=500, detail="Could not save the switch. Has the stock_overrides SQL been run?")
+    what = f"{res['network']} {res['bundle'].upper()}".strip() if res["bundle"] else f"{res['network']} (whole network)"
+    _audit("stock_switch", outcome="ok", actor=actor, detail=f"{what} turned {'OFF' if body.out else 'ON'}")
+    logger.info("DASHXERA: %s turned %s %s", actor, what, "OFF" if body.out else "ON")
+    return {"status": True, "result": res, **datamart_stock.switches_status()}
+
+
+@router.post("/stock-switches/clear")
+def dashxera_stock_switch_clear(actor: str = Depends(require_dashxera_admin)):
+    """Turn every owner switch back ON."""
+    from services.evosdata import datamart_stock
+    try:
+        n = datamart_stock.clear_owner_switches()
+    except Exception as exc:
+        logger.error("DASHXERA: stock switch clear failed: %s", exc)
+        raise HTTPException(status_code=500, detail="Could not clear the switches")
+    _audit("stock_switch", outcome="ok", actor=actor, detail=f"all owner switches cleared ({n})")
+    return {"status": True, "cleared": n, **datamart_stock.switches_status()}
+
+
+# ============================================================================
 # MOUNT
 # ============================================================================
 
