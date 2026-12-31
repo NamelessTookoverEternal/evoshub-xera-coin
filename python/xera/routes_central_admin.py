@@ -160,15 +160,15 @@ def _words(text: str) -> str:
 @limiter.limit("30/minute")
 def security(request: Request, hours: int = 24, level: str = "", area: str = "", limit: int = 100, authorization: str = Header(default="")):
     authz.require(authorization, "security:events:view")
-    hours = max(1, min(hours, 168))
-    limit = max(1, min(limit, 200))
+    hours = max(1, min(hours, 2160))   # up to 90 days
+    limit = max(1, min(limit, 600))
     since = (datetime.now(timezone.utc) - timedelta(hours=hours)).isoformat()
     events = []
 
-    for r in supabase.table("security_events").select("id,at,level,area,event,detail,actor_user_id").gte("at", since).order("at", desc=True).limit(500).execute().data or []:
+    for r in supabase.table("security_events").select("id,at,level,area,event,detail,actor_user_id").gte("at", since).order("at", desc=True).limit(1000).execute().data or []:
         events.append({"key": f"s{r['id']}", "at": r["at"], "level": r["level"], "area": r["area"], "title": r["event"], "detail": r["detail"], "user_id": r.get("actor_user_id")})
 
-    for r in supabase.table("admin_audit_log").select("id,at,actor,action,product,target").gte("at", since).order("id", desc=True).limit(200).execute().data or []:
+    for r in supabase.table("admin_audit_log").select("id,at,actor,action,product,target").gte("at", since).order("id", desc=True).limit(600).execute().data or []:
         action = str(r.get("action") or "")
         target = str(r.get("target") or "")
         events.append({"key": f"a{r['id']}", "at": r["at"], "level": "notice" if action in _NOTICE_ACTIONS else "info", "area": "admin_activity",
@@ -176,8 +176,21 @@ def security(request: Request, hours: int = 24, level: str = "", area: str = "",
                        "_target_user": int(target) if r.get("product") == "central" and target.isdigit() else None,
                        "_what": "" if r.get("product") == "central" else " ".join(x for x in (str(r.get("product") or ""), target) if x)[:200]})
 
+    # EVOS Data admin actions (Reprocess, stock switches, incident resolves): who pressed what, and how it went.
+    # A failed action is a warning, so it shows up in colour; a successful one is plain activity.
     try:
-        for r in supabase.table("xera_security_events").select("id,created_at,event_type,user_id").gte("created_at", since).order("created_at", desc=True).limit(200).execute().data or []:
+        for r in supabase.table("dashxera_actions").select("id,created_at,action,outcome,detail,actor,reference").gte("created_at", since).order("id", desc=True).limit(600).execute().data or []:
+            outcome = str(r.get("outcome") or "").lower()
+            events.append({"key": f"d{r['id']}", "at": r["created_at"],
+                           "level": "warning" if outcome == "failed" else "info", "area": "admin_activity",
+                           "title": f"EVOS Data: {_words(r.get('action'))}" + (" (failed)" if outcome == "failed" else ""),
+                           "detail": f"{str(r.get('detail') or '')[:160]} {('ref ' + str(r['reference'])) if r.get('reference') else ''}".strip(),
+                           "user_id": None, "_actor_name": str(r.get("actor") or "admin")[:60]})
+    except Exception:  # noqa: BLE001  the table may be missing on a fresh database
+        logger.warning("security: EVOS Data admin actions not readable")
+
+    try:
+        for r in supabase.table("xera_security_events").select("id,created_at,event_type,user_id").gte("created_at", since).order("created_at", desc=True).limit(600).execute().data or []:
             et = str(r.get("event_type") or "")
             events.append({"key": f"x{r['id']}", "at": r["created_at"], "level": "warning" if any(w in et.upper() for w in _XERA_WARN_WORDS) else "info",
                            "area": "identity", "title": _words(et), "detail": "XERA account event", "user_id": r.get("user_id")})
@@ -205,7 +218,7 @@ def security(request: Request, hours: int = 24, level: str = "", area: str = "",
         if what is not None:
             e["detail"] = what or (f"Account @{names[tu]}" if tu in names and names[tu] else (f"Account {tu}" if tu else ""))
         uid = e.pop("user_id", None)
-        e["who"] = f"@{names[uid]}" if uid in names and names[uid] else (f"user {uid}" if uid else "")
+        e["who"] = e.pop("_actor_name", None) or (f"@{names[uid]}" if uid in names and names[uid] else (f"user {uid}" if uid else ""))
     return {"hours": hours, "stats": stats, "areas": areas, "events": shown}
 
 
