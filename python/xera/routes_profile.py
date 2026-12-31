@@ -68,7 +68,21 @@ def _me(user_id: int) -> dict:
     rows = supabase.table("users").select("id,username,referral_code").eq("id", user_id).limit(1).execute().data or []
     if not rows:
         raise HTTPException(status_code=404, detail="Account not found.")
-    return rows[0]
+    me = rows[0]
+    if not me.get("referral_code"):          # accounts from before referrals existed have no code yet
+        me["referral_code"] = _ensure_code(user_id, me.get("username") or "")
+    return me
+
+
+def _ensure_code(user_id: int, username: str) -> str:
+    from xera.referrals import _candidate_code
+    for _ in range(6):
+        code = _candidate_code(username)
+        if not (supabase.table("users").select("id").eq("referral_code", code).limit(1).execute().data):
+            break
+    supabase.table("users").update({"referral_code": code}).eq("id", user_id).is_("referral_code", "null").execute()
+    fresh = supabase.table("users").select("referral_code").eq("id", user_id).limit(1).execute().data or []
+    return (fresh[0].get("referral_code") if fresh else None) or code      # another request may have won the race
 
 
 def _order_rules():

@@ -10,6 +10,10 @@ class _Q:
     def __init__(self, t, n): self.t, self.n, self.f = t, n, []
     def select(self, *_): return self
     def eq(self, k, v): self.f.append(lambda r: r.get(k) == v); return self
+    def ilike(self, k, pat):
+        import re
+        rx = re.compile('^' + re.escape(pat.replace('\\_', '\x00')).replace('\x00', '_') + '$', re.I)
+        self.f.append(lambda r: bool(rx.match(str(r.get(k) or '')))); return self
     def neq(self, k, v): self.f.append(lambda r: r.get(k) != v); return self
     def in_(self, k, v): self.f.append(lambda r: r.get(k) in v); return self
     def gte(self, k, v): self.f.append(lambda r: str(r.get(k)) >= v); return self
@@ -49,21 +53,29 @@ def test_pick_prize_weights_and_exclusion():
     assert all(hr.pick_prize(hr.DEFAULT_PRIZES, rng, ("GPT",))["kind"] != "GPT" for _ in range(300))
 
 
-def test_friend_states():
+def test_friend_states_old_and_new():
     t = {"users": [{"id": 2, "username": "kofi", "created_at": "2026-12-01", "referred_by": "me_1"},
                    {"id": 3, "username": "akua", "created_at": "2026-12-02", "referred_by": "ME_1"},
                    {"id": 4, "username": "yaw", "created_at": "2026-12-03", "referred_by": "me_1"},
-                   {"id": 5, "username": "old", "created_at": "2025-01-01", "referred_by": "me_1"},     # joined before the feature
-                   {"id": 6, "username": "other", "created_at": "2026-12-03", "referred_by": "zz"}],
+                   {"id": 5, "username": "old", "created_at": "2025-01-01", "referred_by": "me_1"},      # joined before the rewards: still listed
+                   {"id": 6, "username": "other", "created_at": "2026-12-03", "referred_by": "zz"},
+                   {"id": 7, "username": "xonly", "created_at": "2025-03-01", "referred_by": None},       # only in the XERA referral table
+                   {"id": 8, "username": "newm", "created_at": "2026-12-05", "referred_by": "mexx1"},      # wildcard must not match
+                   {"id": 9, "username": "xnew", "created_at": "2026-12-06", "referred_by": "me_1"}],
          "orders": [{"user_id": 2, "price": 5, "status": "paid", "source": "web"},
                     {"user_id": 3, "price": 5, "status": "paid", "source": "web"},
                     {"user_id": 4, "price": 1, "status": "paid", "source": "web"},                     # below the minimum
                     {"user_id": 4, "price": 9, "status": "paid", "source": "gift_day"}],               # a free order
+         "xera_referrals": [{"referrer_user_id": 1, "referred_user_id": 7, "status": "QUALIFIED"},
+                            {"referrer_user_id": 1, "referred_user_id": 5, "status": "QUALIFIED"},
+                            {"referrer_user_id": 1, "referred_user_id": 9, "status": "QUALIFIED"}],
          "hub_referral_claims": [{"friend_id": 3, "label": "GH\u20b51 wallet"}]}
     out = {f["friend_id"]: f for f in hr.friends(_DB(t), 1, "me_1", CFG, PAID, ("spin", "gift_day"), mask)}
-    assert set(out) == {2, 3, 4}
+    assert set(out) == {2, 3, 4, 5, 7, 9}
     assert out[2]["state"] == "claimable" and out[3]["state"] == "claimed" and out[3]["prize"] == "GH\u20b51 wallet"
     assert out[4]["state"] == "waiting" and out[2]["name"] == "ko***"
+    assert out[5]["state"] == "claimable" and out[7]["state"] == "claimable"      # old friends XERA had already qualified
+    assert out[9]["state"] == "waiting"                                           # joined after the start: needs a paid order
 
 
 def test_claim_ok_cap_already_and_fallbacks():

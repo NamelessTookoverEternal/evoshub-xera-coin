@@ -4,10 +4,11 @@
  * markup. Product pages that already have their own shell (XERA) don't
  * use this — it's for the Hub's own pages only. */
 
-import { getUser, logout } from './evos-session.js';
+import { getUser, logout, isLoggedIn } from './evos-session.js';
+import { apiFetch } from './hub-api.js';
 
 const NAV_ITEMS = [
-    { key: 'overview',   label: 'Overview',   href: '/hub/', icon: 'grid' },
+    { key: 'overview',   label: 'Home',       href: '/appevoxera', icon: 'grid' },
     { key: 'xera',       label: 'XERA',       href: '/xera', icon: 'bolt' },
     { key: 'ecosystem',  label: 'Ecosystem',  href: '/appevoxera#ecosystem', icon: 'signal' },
     { key: 'integrated', label: 'Integrated', href: '/integrated.html', icon: 'link' },
@@ -20,7 +21,7 @@ const NAV_ITEMS = [
 // Mobile bottom nav is intentionally a shorter set — section 4 of the
 // brief is explicit about not overcrowding it.
 const MOBILE_ITEMS = [
-    { key: 'overview',  label: 'Home',      href: '/hub/', icon: 'grid' },
+    { key: 'overview',  label: 'Home',      href: '/appevoxera', icon: 'grid' },
     { key: 'ecosystem', label: 'Ecosystem', href: '/appevoxera#ecosystem', icon: 'signal' },
     { key: 'xera',      label: 'XERA',      href: '/xera', icon: 'bolt', raised: true },
     { key: 'friends',   label: 'Friends',   href: '/hub/friends.html', icon: 'users' },
@@ -37,6 +38,7 @@ const ICONS = {
     building: '<path d="M4 21V5l8-2v18M12 9l8 2v10M3 21h18M8 8h1M8 12h1M8 16h1" stroke-linecap="round" stroke-linejoin="round"/>',
     users:  '<circle cx="9" cy="8" r="3.5"/><path d="M2.5 20c0-3.6 2.9-6 6.5-6s6.5 2.4 6.5 6M16 4.7a3.5 3.5 0 0 1 0 6.6M18 14.4c2.1.7 3.5 2.6 3.5 5.6" stroke-linecap="round"/>',
     user:   '<circle cx="12" cy="8" r="4"/><path d="M4 21c0-4 3.6-7 8-7s8 3 8 7" stroke-linecap="round"/>',
+    admin:  '<path d="M12 3 4 6v6c0 4.5 3.2 8 8 9 4.8-1 8-4.5 8-9V6l-8-3Z" stroke-linejoin="round"/><path d="m9 12 2 2 4-4" stroke-linecap="round" stroke-linejoin="round"/>',
     logout: '<path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4M16 17l5-5-5-5M21 12H9" stroke-linecap="round" stroke-linejoin="round"/>',
 };
 
@@ -105,12 +107,32 @@ export function mountHubShell(activeKey) {
         `).join('');
     }
 
+    showAdminLink(sidebar, topbar);
+
     const logoutBtn = document.getElementById('hubLogoutBtn');
     if (logoutBtn) {
         logoutBtn.addEventListener('click', () => {
             logout();
             location.href = '/xera';
         });
+    }
+}
+
+// Admin entry: only for an active admin agent (same check as the EVOXERA app page).
+// It just shows a link; every admin page still asks for the admin login.
+async function showAdminLink(sidebar, topbar) {
+    if (!isLoggedIn()) return;
+    let res;
+    try { res = await apiFetch('/api/updates/agent-status'); } catch (e) { return; }
+    if (!res || res.is_agent !== true) return;
+    if (sidebar) {
+        const nav = sidebar.querySelector('.hub-side-nav');
+        if (nav) nav.insertAdjacentHTML('beforeend', `<a class="hub-side-link" href="/phasepage" target="_blank" rel="noopener">${icon('admin', 'hub-side-icon')}<span>Admin console</span></a>`);
+    }
+    if (topbar) {
+        topbar.insertAdjacentHTML('beforeend', `<a class="hub-topbar-admin" href="/phasepage" target="_blank" rel="noopener" aria-label="Admin console" style="display:inline-flex;margin-left:auto;margin-right:10px;color:inherit">${icon('admin', '').replace('<svg ', '<svg width="22" height="22" ')}</a>`);
+        const av = topbar.querySelector('.hub-avatar'); const a = topbar.querySelector('.hub-topbar-admin');
+        if (av && a) topbar.insertBefore(a, av);
     }
 }
 

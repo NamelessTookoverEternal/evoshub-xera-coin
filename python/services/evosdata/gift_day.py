@@ -321,19 +321,20 @@ _pub = {"at": 0.0, "val": {"active": False}}
 
 
 @router.get("/public")
-@limiter.limit("60/minute")
+@limiter.limit("300/minute")
 def public_status(request: Request):
     """Signed-out safe: 'is there a free gift day with codes today' + how many purchases it takes (for the Hub tab and guests). No codes, no counts."""
     now = time.time()
-    if now - _pub["at"] > 30:
+    if now - _pub["at"] > 20:
         try:
             st = day_status()
             _pub["val"] = {"active": bool(st["active"] and st["totals"]["open"] > 0), "date": st["date"],
                             "needed": int(st["cfg"].get("min_purchases", 2))}
+            _pub["at"] = now
         except Exception as exc:
-            logger.error("GIFT DAY: public status failed: %s", exc)
-            _pub["val"] = {"active": False}
-        _pub["at"] = now
+            # A failed look-up must NOT turn the tab off for everyone: keep the last good answer and retry in 5s.
+            logger.error("GIFT DAY: public status failed, keeping the last answer: %s", exc)
+            _pub["at"] = now - 15
     return _pub["val"]
 
 

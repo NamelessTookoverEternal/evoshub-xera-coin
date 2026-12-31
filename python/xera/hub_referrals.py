@@ -89,27 +89,55 @@ def _chunks(seq, n=IN_CHUNK):
         yield seq[i:i + n]
 
 
+def _like(code: str) -> str:
+    """Escape LIKE wildcards so 'rebirth_1234' matches that code (any letter case) and nothing else."""
+    return code.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+
+
 def friends(db, user_id: int, code: str, cfg: dict, paid_statuses, excluded_sources, mask) -> List[dict]:
-    """Everyone who joined with my code after the feature started, with claim state."""
-    if not code:
-        return []
-    rows = (db.table("users").select("id,username,created_at,referred_by")
-            .in_("referred_by", list({code, code.lower(), code.upper()}))
-            .gte("created_at", str(cfg.get("starts_at") or "1970-01-01"))
-            .neq("id", user_id).order("created_at", desc=True).limit(500).execute().data or [])
+    """Everyone who joined with my code, old and new, with claim state.
+
+    Sources: users.referred_by (written by EVOS Data, EVOSGPT and XERA sign-ups, any letter case) plus the XERA
+    referral table. Nothing is skipped for being old. A friend qualifies by a first PAID order of at least
+    min_order_cedi; friends who joined BEFORE the rewards started also qualify if XERA already marked them qualified
+    (they were invited under the old rules, where mining counted).
+    """
+    users = {}
+    if code:
+        for r in (db.table("users").select("id,username,created_at,referred_by").ilike("referred_by", _like(code))
+                  .neq("id", user_id).limit(1000).execute().data or []):
+            users[int(r["id"])] = r
+    xera_q = set()
+    for x in (db.table("xera_referrals").select("referred_user_id,status").eq("referrer_user_id", user_id)
+              .limit(1000).execute().data or []):
+        fid = int(x["referred_user_id"])
+        if fid == user_id:
+            continue
+        if str(x.get("status", "")).upper() == "QUALIFIED":
+            xera_q.add(fid)
+        if fid not in users:
+            users[fid] = None
+    missing = [i for i, r in users.items() if r is None]
+    for ch in _chunks(missing):
+        for r in (db.table("users").select("id,username,created_at,referred_by").in_("id", ch).execute().data or []):
+            users[int(r["id"])] = r
+    rows = sorted([r for r in users.values() if r], key=lambda r: str(r.get("created_at", "")), reverse=True)
     ids = [int(r["id"]) for r in rows]
+    started = str(cfg.get("starts_at") or "1970-01-01")
     qualified, claimed = set(), {}
+    excl = set(excluded_sources)
     for ch in _chunks(ids):
         for o in (db.table("orders").select("user_id,price,source").in_("user_id", ch)
                   .in_("status", list(paid_statuses)).execute().data or []):
-            if o.get("source") not in set(excluded_sources) and _num(o.get("price")) >= cfg["min_order_cedi"]:
+            if o.get("source") not in excl and _num(o.get("price")) >= cfg["min_order_cedi"]:
                 qualified.add(int(o["user_id"]))
         for c in (db.table("hub_referral_claims").select("friend_id,label").in_("friend_id", ch).execute().data or []):
             claimed[int(c["friend_id"])] = c.get("label")
     out = []
     for r in rows:
         fid = int(r["id"])
-        state = "claimed" if fid in claimed else "claimable" if fid in qualified else "waiting"
+        legacy_ok = fid in xera_q and str(r.get("created_at", "")) < started
+        state = "claimed" if fid in claimed else "claimable" if (fid in qualified or legacy_ok) else "waiting"
         out.append({"friend_id": fid, "name": mask(r.get("username")), "joined": str(r.get("created_at", ""))[:10],
                     "state": state, "prize": claimed.get(fid)})
     return out
