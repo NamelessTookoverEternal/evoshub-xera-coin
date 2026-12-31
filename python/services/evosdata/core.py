@@ -46,6 +46,8 @@ from services.evosdata.db import get_supabase
 from services.evosdata import datamart_stock
 from services.evosdata import xera_discount
 from services.evosdata import pricing as pay_pricing
+from services.evosdata.wallet_ops import adjust_agent_wallet as _adjust_agent_wallet, InsufficientWallet
+from services.evosdata import agent_tokens as _agent_tokens
 from utils.product_switches import require_on as _require_on
 
 # New purchases are refused while admins have EVOS Data switched off (with enforcement on).
@@ -237,6 +239,22 @@ def callback_base(request: Request) -> str:
     return _CALLBACK_BASES.get(origin, _DEFAULT_CALLBACK_BASE)
 
 # =========================
+# AGENT WALLET (one safe step per change, see wallet_ops.py)
+# =========================
+def adjust_wallet(agent_id, delta, **kw) -> float:
+    """Add `delta` (negative = debit) to an agent wallet atomically. Raises InsufficientWallet on a short debit."""
+    return _adjust_agent_wallet(supabase, agent_id, delta, **kw)
+
+
+def _agent_balance(agent_id) -> float:
+    try:
+        rows = supabase.table("agent_wallets").select("balance").eq("agent_id", agent_id).limit(1).execute().data or []
+        return float(rows[0]["balance"] or 0) if rows else 0.0
+    except Exception:
+        return 0.0
+
+
+# =========================
 # ADMIN AUTH DEPENDENCY
 # =========================
 def require_admin(request: Request):
@@ -248,10 +266,8 @@ def require_admin(request: Request):
 # AGENT TOKEN AUTH
 # =========================
 def make_agent_token(agent_id: int) -> str:
-    msg = str(agent_id).encode()
-    sig = hmac.new(ADMIN_SECRET.encode(), msg, hashlib.sha256).hexdigest()
-    payload = base64.urlsafe_b64encode(msg).decode()
-    return f"{payload}.{sig}"
+    """Expiring, separately-keyed agent token (see agent_tokens.py)."""
+    return _agent_tokens.make_agent_token(ADMIN_SECRET, agent_id)
 
 # =========================
 # HUB SESSION (central login)
@@ -283,16 +299,13 @@ def _is_approved_agent(user_id: int) -> bool:
 
 def verify_agent_token(token: str, agent_id: int) -> bool:
     try:
-        payload, sig = token.rsplit(".", 1)
-        msg = base64.urlsafe_b64decode(payload.encode())
-        expected_id = int(msg.decode())
-        if expected_id != agent_id:
-            return False
-        expected_sig = hmac.new(ADMIN_SECRET.encode(), msg, hashlib.sha256).hexdigest()
-        return hmac.compare_digest(sig, expected_sig)
+        res = _agent_tokens.verify_agent_token(ADMIN_SECRET, token, int(agent_id), _is_approved_agent)
     except Exception:
-        uid = _hub_session_uid(token)
-        return uid is not None and uid == int(agent_id) and _is_approved_agent(uid)
+        res = False
+    if res is not None:                      # one of our own tokens: the answer is final
+        return res
+    uid = _hub_session_uid(token)            # not ours: maybe a Hub session token
+    return uid is not None and uid == int(agent_id) and _is_approved_agent(uid)
 
 def require_agent(request: Request, agent_id: int) -> int:
     token = request.headers.get("X-Agent-Token", "")
@@ -1205,19 +1218,11 @@ def finalize_paystack_withdrawal(row: dict, final_status: str, note: str = None)
             }).execute()
         logger.info("WITHDRAWAL FINALIZE: withdrawal %s marked paid", withdrawal_id)
     else:
-        wlt = supabase.table("agent_wallets").select("balance").eq("agent_id", agent_id).limit(1).execute()
-        if wlt.data:
-            new_balance = round(float(wlt.data[0]["balance"]) + amount, 2)
-            supabase.table("agent_wallets").update({"balance": new_balance}).eq("agent_id", agent_id).execute()
-            logger.info(
-                "WITHDRAWAL FINALIZE: refunded GH₵%s to agent %s (withdrawal %s) — reason: %s",
-                amount, agent_id, withdrawal_id, note or "unspecified"
-            )
-        else:
-            logger.error(
-                "WITHDRAWAL FINALIZE: no wallet found for agent %s — could not refund withdrawal %s!",
-                agent_id, withdrawal_id
-            )
+        adjust_wallet(agent_id, amount)
+        logger.info(
+            "WITHDRAWAL FINALIZE: refunded GH₵%s to agent %s (withdrawal %s) — reason: %s",
+            amount, agent_id, withdrawal_id, note or "unspecified"
+        )
 
     return True
 
@@ -1423,22 +1428,7 @@ def process_agent_profit(order_id, reference):
     if profit <= 0:
         return
 
-    wallet = supabase.table("agent_wallets") \
-        .select("*") \
-        .eq("agent_id", agent_id) \
-        .limit(1) \
-        .execute()
-
-    if wallet.data:
-        new_balance = Decimal(str(wallet.data[0]["balance"])) + profit
-        supabase.table("agent_wallets") \
-            .update({"balance": float(new_balance)}) \
-            .eq("agent_id", agent_id) \
-            .execute()
-    else:
-        supabase.table("agent_wallets") \
-            .insert({"agent_id": agent_id, "balance": float(profit)}) \
-            .execute()
+    adjust_wallet(agent_id, float(profit))
 
     supabase.table("agent_transactions").insert({
         "agent_id":  agent_id,
@@ -1482,22 +1472,7 @@ def process_checker_agent_profit(checker_id, reference):
     if profit <= 0:
         return
 
-    wallet = supabase.table("agent_wallets") \
-        .select("*") \
-        .eq("agent_id", agent_id) \
-        .limit(1) \
-        .execute()
-
-    if wallet.data:
-        new_balance = Decimal(str(wallet.data[0]["balance"])) + profit
-        supabase.table("agent_wallets") \
-            .update({"balance": float(new_balance)}) \
-            .eq("agent_id", agent_id) \
-            .execute()
-    else:
-        supabase.table("agent_wallets") \
-            .insert({"agent_id": agent_id, "balance": float(profit)}) \
-            .execute()
+    adjust_wallet(agent_id, float(profit))
 
     supabase.table("agent_transactions").insert({
         "agent_id":  agent_id,
@@ -1868,13 +1843,11 @@ async def agent_buy_checker(request: Request, payload: AgentBuyCheckerRequest):
                 "retry_after_seconds": wait_seconds,
             }
 
-        wallet_res = supabase.table("agent_wallets").select("balance").eq("agent_id", agent_id).limit(1).execute()
-        wallet_balance = float(wallet_res.data[0]["balance"]) if wallet_res.data else 0.0
-        if wallet_balance < total_cost:
+        try:
+            new_balance = adjust_wallet(agent_id, -total_cost)      # one safe step: checks and takes the money together
+        except InsufficientWallet:
+            wallet_balance = _agent_balance(agent_id)
             return {"status": "error", "message": f"Insufficient wallet balance. Need GH₵ {total_cost:.2f}, have GH₵ {wallet_balance:.2f}"}
-
-        new_balance = round(wallet_balance - total_cost, 2)
-        supabase.table("agent_wallets").update({"balance": new_balance}).eq("agent_id", agent_id).execute()
 
         reference = f"CHK-AGT-{agent_id}-{uuid.uuid4().hex[:10].upper()}"
 
@@ -1890,7 +1863,7 @@ async def agent_buy_checker(request: Request, payload: AgentBuyCheckerRequest):
         }).execute()
 
         if not checker_res.data:
-            supabase.table("agent_wallets").update({"balance": wallet_balance}).eq("agent_id", agent_id).execute()
+            adjust_wallet(agent_id, total_cost)       # give the money back
             return {"status": "error", "message": "Failed to create checker order"}
 
         checker_id = checker_res.data[0]["id"]
@@ -2026,12 +1999,7 @@ def refund_agent_afa(row: dict, reason: str):
         .eq("id", row["id"]).neq("status", "rejected").execute()
     if not claimed.data:
         return  # already refunded
-    w = supabase.table("agent_wallets").select("balance").eq("agent_id", agent_id).limit(1).execute()
-    if not w.data:
-        logger.error("AFA REFUND: no wallet for agent %s (registration %s)", agent_id, row["id"])
-        return
-    new_bal = round(float(w.data[0]["balance"]) + float(row["price"]), 2)
-    supabase.table("agent_wallets").update({"balance": new_bal}).eq("agent_id", agent_id).execute()
+    adjust_wallet(agent_id, float(row["price"]))
     supabase.table("agent_transactions").insert({
         "agent_id": agent_id, "type": "credit", "amount": float(row["price"]),
         "reference": f"{row['evosdata_ref']}-REFUND", "order_id": row["id"],
@@ -2306,18 +2274,16 @@ async def agent_buy_afa(request: Request, payload: AgentBuyAfaRequest):
         if dupe.data:
             return {"status": "error", "message": "A registration for this number was just submitted. Please wait before retrying.", "duplicate": True}
 
-        w = supabase.table("agent_wallets").select("balance").eq("agent_id", agent_id).limit(1).execute()
-        balance = float(w.data[0]["balance"]) if w.data else 0.0
-        if balance < AFA_AGENT_PRICE:
+        try:
+            new_balance = adjust_wallet(agent_id, -AFA_AGENT_PRICE)
+        except InsufficientWallet:
+            balance = _agent_balance(agent_id)
             return {"status": "error", "message": f"Insufficient wallet balance. Need GH₵ {AFA_AGENT_PRICE:.2f}, have GH₵ {balance:.2f}"}
-
-        new_balance = round(balance - AFA_AGENT_PRICE, 2)
-        supabase.table("agent_wallets").update({"balance": new_balance}).eq("agent_id", agent_id).execute()
 
         ref = f"AFA-AGT-{agent_id}-{uuid.uuid4().hex[:10].upper()}"
         ins = _afa_insert({"agent_id": agent_id}, f, AFA_AGENT_PRICE, ref, ref, "paid")
         if not ins.data:
-            supabase.table("agent_wallets").update({"balance": balance}).eq("agent_id", agent_id).execute()
+            adjust_wallet(agent_id, AFA_AGENT_PRICE)
             return {"status": "error", "message": "Failed to create registration"}
         row = ins.data[0]
 
@@ -2940,24 +2906,7 @@ async def retry_stuck_deposits():
                         logger.info("DEPOSIT RETRY: deposit %s already has a credit transaction, skipping", dep_id)
                         continue
 
-                    wallet_res = supabase.table("agent_wallets") \
-                        .select("balance") \
-                        .eq("agent_id", agent_id) \
-                        .limit(1) \
-                        .execute()
-
-                    if wallet_res.data:
-                        current     = float(wallet_res.data[0]["balance"] or 0)
-                        new_balance = round(current + credit_amount, 2)
-                        supabase.table("agent_wallets") \
-                            .update({"balance": new_balance}) \
-                            .eq("agent_id", agent_id) \
-                            .execute()
-                    else:
-                        new_balance = round(credit_amount, 2)
-                        supabase.table("agent_wallets") \
-                            .insert({"agent_id": agent_id, "balance": new_balance}) \
-                            .execute()
+                    new_balance = adjust_wallet(agent_id, credit_amount)
 
                     supabase.table("agent_transactions").insert({
                         "agent_id":  agent_id,
@@ -4662,17 +4611,15 @@ async def request_withdrawal(request: Request, payload: WithdrawRequest):
     if not wallet.data:
         return {"error": "Wallet not found"}
 
-    balance = float(wallet.data[0]["balance"])
-    if amount > balance:
-        return {"error": "Insufficient balance"}
     if amount < 5:
         return {"error": "Minimum withdrawal is GH₵5"}
-
-    new_balance = round(balance - amount, 2)
-    supabase.table("agent_wallets").update({"balance": new_balance}).eq("agent_id", agent_id).execute()
+    try:
+        new_balance = adjust_wallet(agent_id, -amount)     # checks and takes the money in one safe step
+    except InsufficientWallet:
+        return {"error": "Insufficient balance"}
 
     def refund():
-        supabase.table("agent_wallets").update({"balance": balance}).eq("agent_id", agent_id).execute()
+        adjust_wallet(agent_id, amount)
 
     fee, payout_amount = calc_withdrawal_fee(amount)
 
@@ -5022,11 +4969,7 @@ async def check_withdrawal_status(request: Request, withdrawal_id: int):
             else:
                 supabase.table("agent_withdrawals").update({"status": final_status}).eq("id", withdrawal_id).execute()
                 if final_status == "failed":
-                    wlt = supabase.table("agent_wallets").select("balance").eq("agent_id", row["agent_id"]).limit(1).execute()
-                    if wlt.data:
-                        supabase.table("agent_wallets").update({
-                            "balance": round(float(wlt.data[0]["balance"]) + float(row["amount"]), 2)
-                        }).eq("agent_id", row["agent_id"]).execute()
+                    adjust_wallet(row["agent_id"], float(row["amount"]))
 
         return {"status": final_status, "withdrawal": row}
     except HTTPException:
@@ -5065,9 +5008,11 @@ async def moolre_webhook(request: Request):
             else "processing"
         )
 
-        supabase.table("agent_withdrawals").update({"status": final_status}).eq("moolre_ref", external_ref).execute()
+        # Claim the change first: only the request that really flips the status goes on to move money.
+        claim = supabase.table("agent_withdrawals").update({"status": final_status}) \
+            .eq("moolre_ref", external_ref).neq("status", final_status).execute()
 
-        if final_status == "paid" and row.get("status") != "paid":
+        if claim.data and final_status == "paid":
             supabase.table("agent_transactions").insert({
                 "agent_id":  row["agent_id"],
                 "amount":    -float(row["amount"]),
@@ -5075,14 +5020,9 @@ async def moolre_webhook(request: Request):
                 "reference": external_ref
             }).execute()
 
-        if final_status == "failed" and row.get("status") != "failed":
-            wlt = supabase.table("agent_wallets").select("balance").eq("agent_id", row["agent_id"]).limit(1).execute()
-            if wlt.data:
-                current = float(wlt.data[0]["balance"])
-                supabase.table("agent_wallets").update({
-                    "balance": current + float(row["amount"])
-                }).eq("agent_id", row["agent_id"]).execute()
-                logger.info("MOOLRE WEBHOOK: refunded GH₵%s to agent %s", row['amount'], row['agent_id'])
+        if claim.data and final_status == "failed":
+            adjust_wallet(row["agent_id"], float(row["amount"]))
+            logger.info("MOOLRE WEBHOOK: refunded GH₵%s to agent %s", row['amount'], row['agent_id'])
 
         logger.info("MOOLRE WEBHOOK: withdrawal %s updated to %s", external_ref, final_status)
         return {"received": True}
@@ -5473,14 +5413,7 @@ async def verify_deposit(request: Request, payload: dict):
             balance = float(wallet_res.data[0]["balance"]) if wallet_res.data else 0
             return {"status": "already_credited", "wallet_balance": balance}
 
-        wallet_res = supabase.table("agent_wallets").select("balance").eq("agent_id", agent_id).limit(1).execute()
-        if wallet_res.data:
-            current_balance = float(wallet_res.data[0]["balance"] or 0)
-            new_balance     = round(current_balance + credit_amount, 2)
-            supabase.table("agent_wallets").update({"balance": new_balance}).eq("agent_id", agent_id).execute()
-        else:
-            new_balance = round(credit_amount, 2)
-            supabase.table("agent_wallets").insert({"agent_id": agent_id, "balance": new_balance}).execute()
+        new_balance = adjust_wallet(agent_id, credit_amount)
 
         supabase.table("agent_transactions").insert({
             "agent_id":  agent_id,
@@ -5583,14 +5516,11 @@ async def agent_buy_data(request: Request, payload: AgentBuyDataRequest):
                 "retry_after_seconds": wait_seconds,
             }
 
-        wallet_res = supabase.table("agent_wallets").select("balance").eq("agent_id", agent_id).limit(1).execute()
-        wallet_balance = float(wallet_res.data[0]["balance"]) if wallet_res.data else 0.0
-
-        if wallet_balance < cost_price:
+        try:
+            new_balance = adjust_wallet(agent_id, -cost_price)     # checks and takes the money in one safe step
+        except InsufficientWallet:
+            wallet_balance = _agent_balance(agent_id)
             return {"status": "error", "message": f"Insufficient wallet balance. Need GH₵ {cost_price:.2f}, have GH₵ {wallet_balance:.2f}"}
-
-        new_balance = round(wallet_balance - cost_price, 2)
-        supabase.table("agent_wallets").update({"balance": new_balance}).eq("agent_id", agent_id).execute()
 
         reference = f"EVOS-AGT-{agent_id}-{uuid.uuid4().hex[:10].upper()}"
 
@@ -5606,7 +5536,7 @@ async def agent_buy_data(request: Request, payload: AgentBuyDataRequest):
         }).execute()
 
         if not order_res.data:
-            supabase.table("agent_wallets").update({"balance": wallet_balance}).eq("agent_id", agent_id).execute()
+            adjust_wallet(agent_id, cost_price)       # give the money back
             return {"status": "error", "message": "Failed to create order"}
 
         order_id = order_res.data[0].get("id")
