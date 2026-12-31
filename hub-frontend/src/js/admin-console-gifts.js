@@ -64,6 +64,32 @@ function drawDays(days) {
   });
 }
 
+
+let rfPrizes = [];
+const rfKinds = { WALLET: 'Wallet (GH\u20b5)', XERA: 'XERA', GPT: 'EVOSGPT trial' };
+function rfDraw() {
+  const tb = $('rf-rows'); if (!tb) return; tb.textContent = '';
+  rfPrizes.forEach((p, i) => {
+    const tr = el('tr');
+    const kind = el('select'); Object.entries(rfKinds).forEach(([k, v]) => { const o = el('option', '', v); o.value = k; if (k === p.kind) o.selected = true; kind.append(o); });
+    kind.addEventListener('change', () => { p.kind = kind.value; if (p.kind === 'GPT') { p.tier = p.tier || 'Pro'; p.days = p.days || 3; } rfDraw(); });
+    const amt = p.kind === 'GPT' ? el('select') : el('input'); 
+    if (p.kind === 'GPT') { ['Pro', 'Core'].forEach((t) => { const o = el('option', '', t); o.value = t; if (t === p.tier) o.selected = true; amt.append(o); }); amt.addEventListener('change', () => { p.tier = amt.value; }); }
+    else { amt.type = 'number'; amt.min = '0'; amt.step = '0.5'; amt.className = 'dx-input'; amt.style.width = '90px'; amt.value = p.amount ?? ''; amt.addEventListener('input', () => { p.amount = Number(amt.value); }); }
+    const days = el('input'); days.type = 'number'; days.min = '1'; days.max = '30'; days.className = 'dx-input'; days.style.width = '70px'; days.disabled = p.kind !== 'GPT'; days.value = p.kind === 'GPT' ? (p.days ?? 3) : ''; days.addEventListener('input', () => { p.days = Number(days.value); });
+    const w = el('input'); w.type = 'number'; w.min = '1'; w.className = 'dx-input'; w.style.width = '80px'; w.value = p.weight ?? 10; w.addEventListener('input', () => { p.weight = Number(w.value); });
+    const del = el('button', 'dx-btn ghost sm', 'Remove'); del.type = 'button'; del.addEventListener('click', () => { rfPrizes.splice(i, 1); rfDraw(); });
+    [kind, amt, days, w, del].forEach((c) => { const td = el('td'); td.append(c); tr.append(td); });
+    tb.append(tr);
+  });
+}
+async function rfLoad() {
+  if (!$('rf-card')) return;
+  const d = await call('/referral-config'); const c = d.config;
+  $('rf-on').checked = !!c.enabled; $('rf-cap').value = c.monthly_cap; $('rf-min').value = c.min_order_cedi;
+  rfPrizes = (c.prizes || []).map((p) => ({ ...p })); rfDraw();
+}
+
 let budMode = 'fixed';
 function budgetFields() {
   if (!$('gf-pct')) return {};
@@ -115,6 +141,7 @@ async function load() {
   $('gf-cap').value = cfg.budget_cap_cedi; $('gf-datacost').value = cfg.data_gift_cost_cedi; $('gf-xcap').value = cfg.xera_cap;
   if (!$('gf-cdate').value) $('gf-cdate').value = d.today;
   if (!$('gf-day').value) $('gf-day').value = d.today;
+  rfLoad().catch(() => {});
   if ($('gf-pct')) {
     $('gf-pct').value = cfg.profit_pct; $('gf-days-back').value = cfg.profit_days; $('gf-pmin').value = cfg.pool_min; $('gf-pmax').value = cfg.pool_max;
     $('gf-ov').value = (cfg.pool_override != null && String(cfg.pool_override_date || '').slice(0, 10) === d.today) ? cfg.pool_override : '';
@@ -161,6 +188,19 @@ const MARKUP = `<div class="gf-root">
               <button type="button" class="dx-btn sm" id="gf-dayadd">Add day</button>
             </div>
             <div id="gf-days" style="margin-top:10px"></div>
+          </div>
+
+          <div class="dx-card dx-panel" id="rf-card">
+            <div class="dx-panel-head"><h2 class="dx-panel-title">Friend rewards</h2><span class="dx-note">Owner only</span></div>
+            <p class="dx-note">When a friend joins with someone's code and makes a first paid order, that person can claim one random prize. Chances are relative weights (a prize with 40 wins twice as often as one with 20).</p>
+            <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin:10px 0">
+              <label class="dx-note"><input type="checkbox" id="rf-on"> Rewards on</label>
+              <label class="dx-note">Claims per person per month <input class="dx-input" id="rf-cap" type="number" min="1" max="500" style="width:80px"></label>
+              <label class="dx-note">Friend's first order at least (GH&#8373;) <input class="dx-input" id="rf-min" type="number" min="0" step="0.5" style="width:90px"></label>
+            </div>
+            <div class="dx-table-wrap"><table class="dx-table"><thead><tr><th>Prize</th><th>Amount / plan</th><th>Days</th><th>Chance</th><th></th></tr></thead><tbody id="rf-rows"></tbody></table></div>
+            <p class="banner-error" id="rf-err" hidden></p>
+            <div style="display:flex;gap:8px;margin-top:10px"><button type="button" class="dx-btn ghost sm" id="rf-add">Add prize</button><button type="button" class="dx-btn" id="rf-save">Save friend rewards</button></div>
           </div>
 
           <div class="dx-card dx-panel" id="gf-budgetcard">
@@ -237,6 +277,16 @@ export async function initGifts() {
         pool, budget_cap_cedi: Number($('gf-cap').value), data_gift_cost_cedi: Number($('gf-datacost').value), xera_cap: Number($('gf-xcap').value), ...budgetFields() }) });
       await load();
     }));
+    if ($('rf-card')) {
+      $('rf-add').addEventListener('click', () => { rfPrizes.push({ kind: 'WALLET', amount: 1, weight: 10 }); rfDraw(); });
+      $('rf-save').addEventListener('click', guard(async () => {
+        const e = $('rf-err'); e.hidden = true;
+        try {
+          await call('/referral-config', { method: 'PUT', body: JSON.stringify({ enabled: $('rf-on').checked, monthly_cap: Number($('rf-cap').value), min_order_cedi: Number($('rf-min').value), prizes: rfPrizes }) });
+          await rfLoad();
+        } catch (err) { e.hidden = false; e.textContent = err.message || 'Could not save.'; throw err; }
+      }));
+    }
     if ($('gf-m-fixed')) {
       $('gf-m-fixed').addEventListener('click', () => setMode('fixed'));
       $('gf-m-auto').addEventListener('click', () => setMode('auto'));

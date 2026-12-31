@@ -13,7 +13,7 @@ admin token. Nothing here is automatic: the Owner picks the day, the gifts, and 
   POST   /codes/void               {date}                    cancel the unused codes of a day
 """
 import logging
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta, timezone
 from typing import Optional
 
 from fastapi import APIRouter, Header, HTTPException, Request
@@ -197,3 +197,35 @@ def void_codes(request: Request, body: VoidBody, authorization: str = Header(def
     n = len(res.data or [])
     gd._audit(uid, "codes_void", {"date": d.isoformat(), "count": n})
     return {"ok": True, "voided": n}
+
+
+# ---------------------------------------------------------------------------- Friends rewards (prize list)
+class ReferralConfigBody(BaseModel):
+    enabled: Optional[bool] = None
+    monthly_cap: Optional[int] = Field(default=None, ge=1, le=500)
+    min_order_cedi: Optional[float] = Field(default=None, ge=0, le=1000)
+    prizes: Optional[list] = None
+
+
+@router.get("/referral-config")
+def referral_config(authorization: str = Header(default="")):
+    _owner(authorization)
+    from xera import hub_referrals as hr
+    cfg = hr.load_config(_gd()._db())
+    return {"config": {**cfg, "prize_labels": [hr.label(p) for p in cfg["prizes"]]}}
+
+
+@router.put("/referral-config")
+def referral_config_save(body: ReferralConfigBody, authorization: str = Header(default="")):
+    _owner(authorization)
+    from xera import hub_referrals as hr
+    changes = {k: v for k, v in body.model_dump().items() if v is not None}
+    if "prizes" in changes:
+        try:
+            changes["prizes"] = hr.validate_prizes(changes["prizes"])
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc))
+    if changes:
+        _gd()._db().table("hub_referral_config").update({**changes, "updated_at": datetime.now(timezone.utc).isoformat()}).eq("id", 1).execute()
+    cfg = hr.load_config(_gd()._db())
+    return {"ok": True, "config": {**cfg, "prize_labels": [hr.label(p) for p in cfg["prizes"]]}}

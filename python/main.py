@@ -41,6 +41,7 @@ from xera.routes_chain import router as xera_chain_router
 from xera.routes_readiness import router as xera_readiness_router, admin_router as xera_admin_readiness_router
 from xera.routes_hashrate import router as xera_hashrate_router
 from xera.routes_referral import router as xera_referral_router
+from xera.routes_profile import router as hub_profile_router
 from xera.p2p import router as xera_p2p_router
 from xera.routes_admin_p2p import router as xera_admin_p2p_router
 from xera.routes_admin_vaults import router as xera_admin_vaults_router
@@ -167,6 +168,7 @@ app.include_router(xera_readiness_router, prefix="/api/xera", tags=["xera-readin
 app.include_router(xera_admin_readiness_router, prefix="/api/admin/xera", tags=["xera-admin-kyc"])
 app.include_router(xera_hashrate_router, prefix="/api/xera/hashrate", tags=["xera-hashrate"])
 app.include_router(xera_referral_router, prefix="/api/xera/referral", tags=["xera-referral"])
+app.include_router(hub_profile_router, prefix="/api/hub", tags=["hub-profile"])
 app.include_router(xera_p2p_router, prefix="/api/xera/transfer", tags=["xera-p2p"])
 app.include_router(xera_admin_p2p_router, prefix="/api/admin/xera/p2p", tags=["xera-admin-p2p"])
 app.include_router(xera_admin_vaults_router, prefix="/api/admin/xera/vaults", tags=["xera-admin-vaults"])

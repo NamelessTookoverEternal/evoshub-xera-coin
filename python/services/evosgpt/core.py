@@ -37,6 +37,7 @@ except ImportError:  # Python < 3.9 fallback
 
 from services.evosdata.db import get_supabase
 from services.evosgpt import currency as _currency
+from services.evosgpt import trials as _trials
 from services.evosgpt import knowledge as _kb
 from services.evosgpt import native as _native
 from services.evosdata import xera_discount
@@ -212,7 +213,7 @@ class CouponRequest(BaseModel):
 
 def get_user_by_id(user_id: int) -> Optional[dict]:
     res = db_client.table("users").select("*").eq("id", user_id).limit(1).execute()
-    return res.data[0] if res.data else None
+    return _trials.settle(db_client, res.data[0]) if res.data else None   # ends a finished Friends-reward trial
 
 def get_user_tier(user_id: int) -> str:
     u = get_user_by_id(user_id)

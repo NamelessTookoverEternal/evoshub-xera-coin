@@ -30,7 +30,7 @@ function wireTiles(root) {
 const grid = $('appGrid')
 wireTiles(grid)
 fetchPublicJson('/api/xera/ecosystem').then((d) => {
-  const isDuplicate = makeEcosystemDeduper(grid, '.ah-app-name')
+  const isDuplicate = makeEcosystemDeduper($('ecoScope'), '.ah-app-name')
   ;(d.links || []).forEach((l) => {
     const dest = resolveEcosystemLink(l.url)
     if (isDuplicate(l, dest)) return   // already has a built-in tile (e.g. EVOS GPT)
@@ -49,6 +49,26 @@ fetchPublicJson('/api/xera/ecosystem').then((d) => {
   })
   wireTiles(grid)
 }).catch(() => { /* curated icons are optional */ })
+
+// ---- folders (Business & tools, Fun) ----
+grid.querySelectorAll('.ah-fold img').forEach((im) => { const gone = () => im.remove(); im.addEventListener('error', gone, { once: true }); if (im.complete && !im.naturalWidth) gone() })
+const sheet = $('folderSheet')
+let lastFolder = null
+function openFolder(btn) {
+  const tpl = $('folder-' + btn.dataset.folder)
+  if (!tpl) return
+  lastFolder = btn
+  $('folderTitle').textContent = btn.querySelector('.ah-app-name').textContent
+  const body = $('folderBody')
+  body.replaceChildren(tpl.content.cloneNode(true))
+  wireTiles(body)
+  sheet.hidden = false
+  body.querySelector('a:not([aria-disabled])')?.focus()
+}
+function closeFolder() { if (sheet.hidden) return; sheet.hidden = true; lastFolder?.focus() }
+grid.addEventListener('click', (e) => { const b = e.target.closest('[data-folder]'); if (b) openFolder(b) })
+sheet.addEventListener('click', (e) => { if (e.target.closest('[data-close]') || e.target.closest('a[href]')) closeFolder() })
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape') closeFolder() })
 
 // ---- greeting ----
 const user = getUser()
@@ -110,10 +130,12 @@ async function loadActivity() {
   } catch (e) { list.innerHTML = '<p class="ah-empty">Couldn’t load activity right now.</p>' }
 }
 
-// Guests tapping Activity get the standard sign-in prompt instead of an empty list.
-$('barActivity').addEventListener('click', (e) => {
-  if (!signedIn) { e.preventDefault(); requireAuthFor('see your activity', { next: '/appevoxera' }) }
-})
+// Guests tapping Friends or Profile get the standard sign-in prompt (both pages need an account).
+for (const [id, what] of [['barFriends', 'invite friends and claim rewards'], ['barProfile', 'see your profile']]) {
+  $(id).addEventListener('click', (e) => {
+    if (!signedIn) { e.preventDefault(); requireAuthFor(what, { next: '/appevoxera' }) }
+  })
+}
 
 // ---- My activity / Global ledger switch ----
 // "My activity" is private (needs sign-in). "Global ledger" is public: every Pure XERA transfer between users,
@@ -124,6 +146,11 @@ let ledgerBusy = false
 const fmtAmt = (n) => Number(n || 0).toLocaleString('en-US', { maximumFractionDigits: 4 })
 
 function ledgerRow(t) {
+  if (t.kind === 'discount') {
+    return `<div class="ah-row"><div class="ah-row-main"><p class="ah-row-title ah-led-ids"><span>${esc(t.sender)}</span><span>used XERA for a data discount</span></p>` +
+      `<p class="ah-row-time">${esc(t.created_at ? ago(t.created_at) : '')}</p></div>` +
+      `<span class="ah-row-amt">${esc(fmtAmt(t.amount))}<small>Pure XERA</small></span></div>`
+  }
   if (t.kind === 'onchain') {
     return `<div class="ah-row"><div class="ah-row-main"><p class="ah-row-title ah-led-ids"><span>${esc(t.sender)}</span><span>claimed on-chain</span></p>` +
       `<p class="ah-row-time">${esc(t.created_at ? ago(t.created_at) : '')}</p></div>` +

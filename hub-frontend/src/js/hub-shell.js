@@ -9,10 +9,11 @@ import { getUser, logout } from './evos-session.js';
 const NAV_ITEMS = [
     { key: 'overview',   label: 'Overview',   href: '/hub/', icon: 'grid' },
     { key: 'xera',       label: 'XERA',       href: '/xera', icon: 'bolt' },
-    { key: 'ecosystem',  label: 'Ecosystem',  href: '/ecosystem.html', icon: 'signal' },
+    { key: 'ecosystem',  label: 'Ecosystem',  href: '/appevoxera#ecosystem', icon: 'signal' },
     { key: 'integrated', label: 'Integrated', href: '/integrated.html', icon: 'link' },
-    { key: 'company',    label: 'Company',    href: '/about.html', icon: 'building' },
     { key: 'activity',   label: 'Activity',   href: '/hub/#activity', icon: 'clock' },
+    { key: 'friends',    label: 'Friends',    href: '/hub/friends.html', icon: 'users' },
+    { key: 'profile',    label: 'Profile',    href: '/hub/profile.html', icon: 'user' },
     { key: 'settings',   label: 'Settings',   href: '/hub/settings.html', icon: 'gear' },
 ];
 
@@ -20,9 +21,10 @@ const NAV_ITEMS = [
 // brief is explicit about not overcrowding it.
 const MOBILE_ITEMS = [
     { key: 'overview',  label: 'Home',      href: '/hub/', icon: 'grid' },
-    { key: 'ecosystem', label: 'Ecosystem', href: '/ecosystem.html', icon: 'signal' },
-    { key: 'activity',  label: 'Activity',  href: '/hub/#activity', icon: 'clock' },
-    { key: 'settings',  label: 'Profile',   href: '/hub/settings.html', icon: 'user' },
+    { key: 'ecosystem', label: 'Ecosystem', href: '/appevoxera#ecosystem', icon: 'signal' },
+    { key: 'xera',      label: 'XERA',      href: '/xera', icon: 'bolt', raised: true },
+    { key: 'friends',   label: 'Friends',   href: '/hub/friends.html', icon: 'users' },
+    { key: 'profile',   label: 'Profile',   href: '/hub/profile.html', icon: 'user' },
 ];
 
 const ICONS = {
@@ -33,6 +35,7 @@ const ICONS = {
     gear:   '<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .34 1.87l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.7 1.7 0 0 0-1.87-.34 1.7 1.7 0 0 0-1 1.55V21a2 2 0 1 1-4 0v-.09A1.7 1.7 0 0 0 9 19.36a1.7 1.7 0 0 0-1.87.34l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.7 1.7 0 0 0 4.64 15a1.7 1.7 0 0 0-1.55-1H3a2 2 0 1 1 0-4h.09A1.7 1.7 0 0 0 4.64 9a1.7 1.7 0 0 0-.34-1.87l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.7 1.7 0 0 0 9 4.64 1.7 1.7 0 0 0 10 3.09V3a2 2 0 1 1 4 0v.09A1.7 1.7 0 0 0 15 4.64a1.7 1.7 0 0 0 1.87-.34l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.7 1.7 0 0 0 19.36 9c.1.63.5 1.17 1 1.45.32.16.68.25 1.06.25H21a2 2 0 1 1 0 4h-.09a1.7 1.7 0 0 0-1.51 1Z"/>',
     link:   '<path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1" stroke-linecap="round"/>',
     building: '<path d="M4 21V5l8-2v18M12 9l8 2v10M3 21h18M8 8h1M8 12h1M8 16h1" stroke-linecap="round" stroke-linejoin="round"/>',
+    users:  '<circle cx="9" cy="8" r="3.5"/><path d="M2.5 20c0-3.6 2.9-6 6.5-6s6.5 2.4 6.5 6M16 4.7a3.5 3.5 0 0 1 0 6.6M18 14.4c2.1.7 3.5 2.6 3.5 5.6" stroke-linecap="round"/>',
     user:   '<circle cx="12" cy="8" r="4"/><path d="M4 21c0-4 3.6-7 8-7s8 3 8 7" stroke-linecap="round"/>',
     logout: '<path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4M16 17l5-5-5-5M21 12H9" stroke-linecap="round" stroke-linejoin="round"/>',
 };
@@ -90,7 +93,11 @@ export function mountHubShell(activeKey) {
 
     const bottomNav = document.getElementById('hubBottomNav');
     if (bottomNav) {
-        bottomNav.innerHTML = MOBILE_ITEMS.map(item => `
+        bottomNav.innerHTML = MOBILE_ITEMS.map(item => item.raised ? `
+            <a class="hub-bottom-link hub-bottom-mid" href="${item.href}" aria-label="${item.label}">
+                ${icon(item.icon, 'hub-bottom-icon')}
+            </a>
+        ` : `
             <a class="hub-bottom-link${item.key === activeKey ? ' active' : ''}" href="${item.href}">
                 ${icon(item.icon, 'hub-bottom-icon')}
                 <span>${item.label}</span>
