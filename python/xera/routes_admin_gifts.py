@@ -53,6 +53,13 @@ class ConfigBody(BaseModel):
     budget_cap_cedi: Optional[float] = Field(default=None, ge=0, le=100000)
     data_gift_cost_cedi: Optional[float] = Field(default=None, ge=0, le=1000)
     xera_cap: Optional[float] = Field(default=None, ge=0, le=1000000)
+    budget_mode: Optional[str] = Field(default=None, pattern="^(fixed|auto)$")
+    profit_pct: Optional[float] = Field(default=None, ge=0, le=100)
+    profit_days: Optional[int] = Field(default=None, ge=1, le=30)
+    pool_min: Optional[float] = Field(default=None, ge=0, le=100000)
+    pool_max: Optional[float] = Field(default=None, ge=0, le=100000)
+    pool_override: Optional[float] = Field(default=None, ge=0, le=100000)   # for today only
+    clear_override: Optional[bool] = None
 
 
 class DayBody(BaseModel):
@@ -80,9 +87,14 @@ def overview(request: Request, authorization: str = Header(default="")):
     days = db.table("gift_days").select("*").gte("gift_date", (d - timedelta(days=1)).isoformat()).order("gift_date").limit(60).execute().data or []
     totals = gd.day_totals(d)
     is_day = gd.is_gift_day(d, cfg, gd.override_for(d))
+    try:
+        budget = gd.budget_info(cfg, d)
+    except Exception as exc:
+        budget = {"mode": "fixed", "pool": float(cfg.get("budget_cap_cedi") or 0), "error": "Could not read the orders just now."}
+        logger.error("GIFT DAY: overview budget look-up failed: %s", exc)
     return {
         "config": cfg, "today": d.isoformat(), "today_is_gift_day": is_day, "totals": totals,
-        "spent_cedi": gd.spent_cedi(totals, cfg), "days": days,
+        "spent_cedi": gd.spent_cedi(totals, cfg), "days": days, "budget": budget,
     }
 
 
@@ -92,6 +104,12 @@ def set_config(request: Request, body: ConfigBody, authorization: str = Header(d
     uid = _owner(authorization)
     gd = _gd()
     changes = {k: v for k, v in body.model_dump().items() if v is not None}
+    if changes.pop("clear_override", False):
+        changes["pool_override"], changes["pool_override_date"] = None, None
+    if "pool_override" in changes and changes["pool_override"] is not None:
+        changes["pool_override_date"] = gd.today().isoformat()
+    if changes.get("pool_min") is not None and changes.get("pool_max") and changes["pool_max"] < changes["pool_min"]:
+        raise HTTPException(status_code=400, detail="The maximum pool cannot be lower than the minimum.")
     if "pool" in changes:
         try:
             changes["pool"] = gd.validate_pool(changes["pool"])

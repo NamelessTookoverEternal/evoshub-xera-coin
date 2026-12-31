@@ -169,6 +169,11 @@ def load_config() -> dict:
     cfg.setdefault("default_weekday", 5)
     cfg.setdefault("min_purchases", 2)
     cfg.setdefault("pool", [])
+    cfg.setdefault("budget_mode", "fixed")
+    cfg.setdefault("profit_pct", 30)
+    cfg.setdefault("profit_days", 3)
+    cfg.setdefault("pool_min", 0)
+    cfg.setdefault("pool_max", 0)
     return cfg
 
 
@@ -195,6 +200,12 @@ def day_totals(d: date) -> dict:
             elif r["reward_kind"] == "DATA":
                 gb += amt
     return {"codes": len(rows), "open": open_, "used": used, "given_cedi": cedi, "given_xera": xera, "given_gb": gb}
+
+
+def budget_info(cfg: dict, d: Optional[date] = None) -> dict:
+    """Today's gift pool (fixed / auto from profit / manual override) with the numbers behind it."""
+    from services.evosdata import gift_budget
+    return gift_budget.effective_budget(_db(), cfg, d or today(), spin._PAID_STATUSES, EXCLUDED_SOURCES)
 
 
 def spent_cedi(totals: dict, cfg: dict) -> float:
@@ -312,12 +323,13 @@ _pub = {"at": 0.0, "val": {"active": False}}
 @router.get("/public")
 @limiter.limit("60/minute")
 def public_status(request: Request):
-    """Signed-out safe: only 'is there a free gift day with codes today' (for the Hub announcement). No codes, no counts."""
+    """Signed-out safe: 'is there a free gift day with codes today' + how many purchases it takes (for the Hub tab and guests). No codes, no counts."""
     now = time.time()
     if now - _pub["at"] > 30:
         try:
             st = day_status()
-            _pub["val"] = {"active": bool(st["active"] and st["totals"]["open"] > 0), "date": st["date"]}
+            _pub["val"] = {"active": bool(st["active"] and st["totals"]["open"] > 0), "date": st["date"],
+                            "needed": int(st["cfg"].get("min_purchases", 2))}
         except Exception as exc:
             logger.error("GIFT DAY: public status failed: %s", exc)
             _pub["val"] = {"active": False}
@@ -380,7 +392,14 @@ def redeem(request: Request, body: RedeemBody):
                                  f"You have made {have} of {need} purchases.")
 
     totals = day_totals(d)
-    gift = pick_reward(st["cfg"], spent_cedi(totals, st["cfg"]), totals["given_xera"])
+    cfg_now = st["cfg"]
+    try:
+        b = budget_info(cfg_now, d)
+        if b["mode"] != "fixed":
+            cfg_now = {**cfg_now, "budget_cap_cedi": b["pool"]}
+    except Exception as exc:       # never block a winner because the profit look-up failed: use the fixed budget
+        logger.error("GIFT DAY: budget look-up failed, using the fixed budget: %s", exc)
+    gift = pick_reward(cfg_now, spent_cedi(totals, cfg_now), totals["given_xera"])
     if gift is None:
         raise HTTPException(409, "Today's gifts are finished. Your code was not used.")
 
