@@ -54,6 +54,7 @@ const ICON = {
   audit: '<path d="M6 3h9l4 4v14H6z"/><path d="M14 3v5h5"/><path d="M9 13h7M9 17h7"/>',
   summary: '<path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/>',
   records: '<path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/>',
+  chat: '<path d="M21 12a8 8 0 0 1-11.6 7.1L4 20l1-4.6A8 8 0 1 1 21 12Z"/>',
   gifts: '<path d="M20 12v9H4v-9"/><path d="M2 7h20v5H2z"/><path d="M12 21V7"/><path d="M12 7H8a2.5 2.5 0 010-5C11 2 12 7 12 7z"/><path d="M12 7h4a2.5 2.5 0 000-5C13 2 12 7 12 7z"/>',
 }
 const SECTIONS = [
@@ -64,9 +65,10 @@ const SECTIONS = [
   ]],
   ['Access', [['people', 'People', 'People and roles', 'Everyone with admin access, grouped under their role.']]],
   ['Rewards', [['gifts', 'Gifts', 'Weekend gifts', 'Gift days, gifts and codes. Only the owner can change these.']]],
+  ['Community', [['chat', 'Chat', 'Chat', 'Reported messages, the General room note and room controls. Owner only.']]],
   ['Records', [['records', 'Reports', 'Reports', 'Totals, and everything that changed, grouped by product.']]],
 ]
-const NEEDS = { overview: () => true, gifts: () => !!(me && me.owner), approvals: () => can('admin:approvals:view'), developers: () => can('developers:submissions:view'), people: () => can('admin:users:view'), records: () => can('admin:audit:view') || can('reports:summary:view') }
+const NEEDS = { overview: () => true, gifts: () => !!(me && me.owner), chat: () => !!(me && me.owner), approvals: () => can('admin:approvals:view'), developers: () => can('developers:submissions:view'), people: () => can('admin:users:view'), records: () => can('admin:audit:view') || can('reports:summary:view') }
 let counts = { approvals: 0, developers: 0 }
 
 function tabs() {
@@ -251,6 +253,41 @@ function auditCard(name, items) {
     ${first}${rest ? `<details class="ac-more"><summary>Show ${items.length - 5} more</summary>${rest}</details>` : ''}</div>`
 }
 
+// Chat moderation (owner only): the General room note, pause switches and reported messages.
+async function chatAdmin() {
+  const body = $('acBody')
+  const call = async (path, method = 'GET', data) => {
+    const res = await fetch(`${API_BASE}/api/admin/chat${path}`, { method, headers: { 'Content-Type': 'application/json', ...authHeaders() }, body: data ? JSON.stringify(data) : undefined })
+    const j = await res.json().catch(() => ({}))
+    if (!res.ok) throw new Error(j.detail || `Request failed (${res.status})`)
+    return j
+  }
+  let d
+  try { d = await call('/overview') } catch (e) { body.innerHTML = `<div class="ac-panel">${esc(e.message)}</div>`; return }
+  const g = d.general
+  body.innerHTML = `<h2 class="ac-h">General room</h2>
+    <div class="ac-panel"><label class="ac-meta" for="acPin">Pinned note (everyone sees it at the top)</label>
+      <textarea id="acPin" rows="2" maxlength="300" style="width:100%;margin:6px 0">${esc(g.pinned)}</textarea>
+      <div class="ac-row" style="flex-direction:row;gap:8px;flex-wrap:wrap">
+        <button class="ac-pill" id="acPinSave">Save note</button>
+        <button class="ac-pill" id="acLinks">${g.links_allowed ? 'Turn links off' : 'Allow links'}</button>
+        <button class="ac-pill ${g.frozen ? 'warn' : ''}" id="acFreeze">${g.frozen ? 'Resume room' : 'Pause room'}</button>
+      </div></div>
+    <h2 class="ac-h" style="margin-top:22px">Reported messages (${d.reports.length})</h2>
+    ${d.reports.length ? d.reports.map((r) => `<div class="ac-panel" data-r="${r.id}"><b>${esc(r.author ? '@' + r.author : 'user')}</b> <span class="ac-meta">in ${esc(r.room_id)}</span>
+      <div style="margin:6px 0">${r.deleted ? '<i>Already deleted</i>' : esc(r.body)}</div>${r.reason ? `<div class="ac-meta">Reason: ${esc(r.reason)}</div>` : ''}
+      <div class="ac-row" style="flex-direction:row;gap:8px;margin-top:8px">${r.deleted ? '' : `<button class="ac-pill warn" data-del="${r.message_id}">Delete message</button>`}
+      ${r.author_id ? `<button class="ac-pill" data-mute="${r.author_id}" data-room="${esc(r.room_id)}">Mute 24h</button>` : ''}<button class="ac-pill" data-close="${r.id}">Dismiss</button></div></div>`).join('') : '<div class="ac-panel">No open reports.</div>'}
+    ${d.frozen_rooms.length ? `<p class="ac-meta">Paused rooms: ${d.frozen_rooms.map(esc).join(', ')}</p>` : ''}`
+  const act = async (fn) => { try { await fn(); await chatAdmin() } catch (e) { $('acMsg').textContent = e.message } }
+  $('acPinSave').onclick = () => act(() => call('/rooms/general/pin', 'POST', { text: $('acPin').value }))
+  $('acLinks').onclick = () => act(() => call('/rooms/general/links', 'POST', { allowed: !g.links_allowed }))
+  $('acFreeze').onclick = () => act(() => call('/rooms/general/freeze', 'POST', { allowed: !g.frozen }))
+  body.querySelectorAll('[data-del]').forEach((b) => { b.onclick = () => act(() => call(`/messages/${b.dataset.del}`, 'DELETE')) })
+  body.querySelectorAll('[data-close]').forEach((b) => { b.onclick = () => act(() => call(`/reports/${b.dataset.close}/close`, 'POST')) })
+  body.querySelectorAll('[data-mute]').forEach((b) => { b.onclick = () => act(() => call(`/rooms/${encodeURIComponent(b.dataset.room)}/mute`, 'POST', { user_id: Number(b.dataset.mute), hours: 24 })) })
+}
+
 async function records() {
   const body = $('acBody')
   body.innerHTML = '<p class="ac-meta">Loading\u2026</p>'
@@ -286,6 +323,7 @@ async function render() {
     else if (tab === 'developers') await developers()
     else if (tab === 'people') await people()
     else if (tab === 'records') await records()
+    else if (tab === 'chat') await chatAdmin()
     else if (tab === 'gifts') await (await import('./admin-console-gifts.js')).mountGifts($('acBody'))
   } catch (e) { msg(e.message) }
   tabs()

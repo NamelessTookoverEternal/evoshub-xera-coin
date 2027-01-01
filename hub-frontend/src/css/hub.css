@@ -521,3 +521,25 @@ button.hh-app{background:none;border:0;padding:0;font:inherit;color:inherit;curs
 .hf-done{padding:12px 30px;font-size:14px}
 .hp-rw{display:flex;justify-content:space-between;padding:8px 0;border-bottom:1px solid var(--border);font-size:14px}
 .hp-rw:last-child{border-bottom:0}
+
+/* ---- Chat ---- */
+.hc-main{display:flex;flex-direction:column;gap:12px}
+.hc-tabs{display:flex;gap:6px}
+.hc-tab{flex:1;padding:9px 0;border-radius:12px;border:0;background:var(--bg-card,#151b2e);color:var(--text-dim,#9aa6c4);font:inherit;font-size:13px;position:relative;cursor:pointer}
+.hc-tab[aria-selected=true]{background:var(--accent,#3E8BFF);color:#fff;font-weight:600}
+.hc-dot{position:absolute;top:5px;right:10px;width:7px;height:7px;border-radius:50%;background:#ff5a6a}
+.hc-room{display:flex;flex-direction:column;gap:8px;min-height:0}
+.hc-list{display:flex;flex-direction:column;gap:8px;height:min(56vh,520px);overflow-y:auto;padding:4px 2px}
+.hc-m{display:flex}.hc-m.me{justify-content:flex-end}
+.hc-b{max-width:80%;padding:8px 11px;border-radius:16px;background:var(--bg-card,#1a2138);font-size:14px;line-height:1.35;word-break:break-word;cursor:pointer}
+.hc-m.me .hc-b{background:var(--accent,#3E8BFF);color:#fff}
+.hc-n{font-size:11px;opacity:.7;margin-bottom:2px}.hc-ts{font-size:10px;opacity:.6;margin-top:3px}
+.hc-acts{display:flex;gap:10px;margin-top:6px}.hc-act{border:0;background:rgba(255,255,255,.14);color:inherit;border-radius:10px;padding:4px 9px;font:inherit;font-size:12px;cursor:pointer}
+.hc-pin{background:rgba(62,139,255,.12);border:1px solid rgba(62,139,255,.35);border-radius:14px;padding:9px 12px;font-size:13px}
+.hc-picker,.hc-mod{display:flex;gap:6px;flex-wrap:wrap}
+.hc-chip{border:1px solid var(--border,#26304a);background:transparent;color:inherit;border-radius:999px;padding:6px 12px;font:inherit;font-size:12px;cursor:pointer}
+.hc-chip[aria-pressed=true]{background:var(--accent,#3E8BFF);color:#fff;border-color:transparent}
+.hc-form{display:flex;gap:8px}
+.hc-form input{flex:1;border-radius:20px;border:1px solid var(--border,#26304a);background:var(--bg-card,#151b2e);color:inherit;padding:11px 14px;font:inherit;font-size:14px;min-width:0}
+.hc-form button{width:42px;height:42px;border-radius:50%;border:0;background:var(--accent,#3E8BFF);color:#fff;font-size:16px;cursor:pointer}
+.hc-form button:disabled{opacity:.5}

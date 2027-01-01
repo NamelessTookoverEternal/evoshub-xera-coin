@@ -12,6 +12,7 @@ const NAV_ITEMS = [
     { key: 'xera',       label: 'XERA',       href: '/xera', icon: 'bolt' },
     { key: 'ecosystem',  label: 'Ecosystem',  href: '/appevoxera#ecosystem', icon: 'signal' },
     { key: 'integrated', label: 'Integrated', href: '/integrated.html', icon: 'link' },
+    { key: 'chat',       label: 'Chat',       href: '/hub/chat.html', icon: 'chat' },
     { key: 'activity',   label: 'Activity',   href: '/hub/#activity', icon: 'clock' },
     { key: 'friends',    label: 'Friends',    href: '/hub/friends.html', icon: 'users' },
     { key: 'profile',    label: 'Profile',    href: '/hub/profile.html', icon: 'user' },
@@ -22,7 +23,7 @@ const NAV_ITEMS = [
 // brief is explicit about not overcrowding it.
 const MOBILE_ITEMS = [
     { key: 'overview',  label: 'Home',      href: '/appevoxera', icon: 'grid' },
-    { key: 'ecosystem', label: 'Ecosystem', href: '/appevoxera#ecosystem', icon: 'signal' },
+    { key: 'chat',      label: 'Chat',      href: '/hub/chat.html', icon: 'chat' },
     { key: 'xera',      label: 'XERA',      href: '/xera', icon: 'bolt', raised: true },
     { key: 'friends',   label: 'Friends',   href: '/hub/friends.html', icon: 'users' },
     { key: 'profile',   label: 'Profile',   href: '/hub/profile.html', icon: 'user' },
@@ -38,6 +39,7 @@ const ICONS = {
     building: '<path d="M4 21V5l8-2v18M12 9l8 2v10M3 21h18M8 8h1M8 12h1M8 16h1" stroke-linecap="round" stroke-linejoin="round"/>',
     users:  '<circle cx="9" cy="8" r="3.5"/><path d="M2.5 20c0-3.6 2.9-6 6.5-6s6.5 2.4 6.5 6M16 4.7a3.5 3.5 0 0 1 0 6.6M18 14.4c2.1.7 3.5 2.6 3.5 5.6" stroke-linecap="round"/>',
     user:   '<circle cx="12" cy="8" r="4"/><path d="M4 21c0-4 3.6-7 8-7s8 3 8 7" stroke-linecap="round"/>',
+    chat:   '<path d="M21 12a8 8 0 0 1-11.6 7.1L4 20l1-4.6A8 8 0 1 1 21 12Z" stroke-linejoin="round"/>',
     admin:  '<path d="M12 3 4 6v6c0 4.5 3.2 8 8 9 4.8-1 8-4.5 8-9V6l-8-3Z" stroke-linejoin="round"/><path d="m9 12 2 2 4-4" stroke-linecap="round" stroke-linejoin="round"/>',
     logout: '<path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4M16 17l5-5-5-5M21 12H9" stroke-linecap="round" stroke-linejoin="round"/>',
 };
