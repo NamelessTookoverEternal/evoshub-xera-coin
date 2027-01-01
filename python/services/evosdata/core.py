@@ -44,6 +44,7 @@ import threading
 from utils.rate_limit import limiter          # the Hub's single shared limiter
 from services.evosdata.db import get_supabase
 from services.evosdata import datamart_stock
+from services.evosdata.datamart_link import link_from_webhook
 from services.evosdata.dispatch_safety import hold_if_unknown, is_unconfirmed
 from services.evosdata import xera_discount
 from services.evosdata import pricing as pay_pricing
@@ -2746,7 +2747,7 @@ async def retry_stuck_orders():
                     order_id = order.get("datamart_order_id")
 
                     if provider == "DATAMART":
-                        tracker = order_id or ref
+                        tracker = ref or order_id
                         if not tracker:
                             continue
                         dm = requests.get(
@@ -4199,8 +4200,14 @@ async def datamart_webhook(request: Request):
         )
 
         if order_ref:
-            supabase.table("orders").update({"status": final_status}).eq("datamart_ref", order_ref).execute()
+            updated = supabase.table("orders").update({"status": final_status}).eq("datamart_ref", order_ref).execute()
             logger.info("DATAMART WEBHOOK: updated by datamart_ref=%s → %s", order_ref, final_status)
+            if not updated.data:      # we never received this reference: find the order it belongs to
+                order = link_from_webhook(supabase, data, final_status)
+                reference = (order or {}).get("paystack_ref")
+                if (order and final_status != "failed" and order.get("agent_id") and reference
+                        and not str(reference).startswith(("EVOS-AGT-", "EVOS-WLT-"))):
+                    process_agent_profit(order["id"], reference)
         elif order_id:
             supabase.table("orders").update({"status": final_status}).eq("datamart_order_id", str(order_id)).execute()
             logger.info("DATAMART WEBHOOK: updated by order_id=%s → %s", order_id, final_status)
@@ -4438,7 +4445,7 @@ def sync_order_status(order: dict):
         return None
     try:
         res = requests.get(
-            f"{DATAMART_BASE}/order-status/{order.get('datamart_order_id') or order['datamart_ref']}",
+            f"{DATAMART_BASE}/order-status/{order['datamart_ref']}",
             headers={"X-API-Key": DATAMART_API_KEY}, timeout=REQUEST_TIMEOUT)
         status = str(res.json().get("data", {}).get("orderStatus", "")).lower()
     except Exception as e:
@@ -4473,7 +4480,7 @@ def sync_order(request: Request, reference: str):
 
         if provider == "DATAMART":
             dm = requests.get(
-                f"{DATAMART_BASE}/order-status/{tracker}",
+                f"{DATAMART_BASE}/order-status/{order.get('datamart_ref') or tracker}",
                 headers={"X-API-Key": DATAMART_API_KEY},
                 timeout=REQUEST_TIMEOUT
             )
