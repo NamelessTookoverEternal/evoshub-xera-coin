@@ -6,10 +6,12 @@ existence check on that product's own data; a failed check reads as "not used" a
 import logging
 
 from fastapi import APIRouter, Header, HTTPException
+from fastapi.responses import Response
 from pydantic import BaseModel
 
 from utils.xera_supabase import supabase
 from xera import hub_referrals as hr
+from xera import hub_avatar as av
 from xera.hub_chat import last_active as hc_last_active
 from xera.referrals import mask_username
 from xera.user_auth import verify_user_token, XeraTokenInvalid
@@ -53,6 +55,8 @@ def hub_profile(authorization: str = Header(default="")):
         "username": u.get("username") or "",
         "member_since": (u.get("created_at") or "")[:10],
         "referral_code": u.get("referral_code") or "",
+        "id": int(user_id),
+        "avatar_v": av.versions(supabase, [user_id]).get(int(user_id)),
         "products": products_used(user_id),
     }
 
@@ -123,6 +127,12 @@ def hub_friends(authorization: str = Header(default="")):
     paid, excluded = _order_rules()
     items = hr.friends(supabase, uid, me.get("referral_code") or "", cfg, paid, excluded, mask_username)
     _add_activity(uid, items)
+    try:
+        vs = av.versions(supabase, [f["friend_id"] for f in items])
+        for f in items:
+            f["avatar_v"] = vs.get(int(f["friend_id"]))
+    except Exception as exc:
+        logger.warning("friends avatars failed: %s", exc)
     return {"status": "ok", "enabled": bool(cfg["enabled"]), "code": me.get("referral_code") or "",
             "nudges_on": not (supabase.table("chat_nudge_optout").select("user_id").eq("user_id", uid).limit(1).execute().data or []),
             "link": f"https://evoshub.xyz/xera/invite?ref={me.get('referral_code') or ''}",
@@ -166,3 +176,33 @@ def hub_friends_claim(body: ClaimBody, authorization: str = Header(default="")):
 def hub_rewards(authorization: str = Header(default="")):
     uid = _user_id(authorization)
     return {"status": "ok", **hr.rewards_summary(supabase, uid)}
+
+
+# ---------------------------------------------------------------------------------------------- Profile picture
+class AvatarBody(BaseModel):
+    image: str
+
+
+@router.post("/avatar")
+def hub_avatar_save(body: AvatarBody, authorization: str = Header(default="")):
+    uid = _user_id(authorization)
+    try:
+        v = av.save(supabase, uid, body.image)
+    except av.AvatarError as e:
+        raise HTTPException(status_code=e.status, detail=e.msg)
+    return {"status": "ok", "avatar_v": v}
+
+
+@router.delete("/avatar")
+def hub_avatar_remove(authorization: str = Header(default="")):
+    av.remove(supabase, _user_id(authorization))
+    return {"status": "ok"}
+
+
+@router.get("/avatar/{user_id}")
+def hub_avatar_get(user_id: int):
+    jpg = av.fetch(supabase, user_id)
+    if not jpg:
+        raise HTTPException(status_code=404, detail="No picture")
+    return Response(content=jpg, media_type="image/jpeg",
+                    headers={"Cache-Control": "public, max-age=86400", "X-Content-Type-Options": "nosniff"})

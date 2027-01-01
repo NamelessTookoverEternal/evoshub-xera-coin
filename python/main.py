@@ -43,6 +43,7 @@ from xera.routes_hashrate import router as xera_hashrate_router
 from xera.routes_referral import router as xera_referral_router
 from xera.routes_profile import router as hub_profile_router
 from xera.routes_pi import router as pi_router
+from xera.routes_drop import router as hub_drop_router, admin_router as hub_drop_admin_router, networks_router as admin_networks_router
 from xera.routes_chat import router as hub_chat_router, admin_router as hub_chat_admin_router
 from xera.p2p import router as xera_p2p_router
 from xera.routes_admin_p2p import router as xera_admin_p2p_router
@@ -174,6 +175,9 @@ app.include_router(hub_profile_router, prefix="/api/hub", tags=["hub-profile"])
 app.include_router(pi_router, prefix="/api/pi", tags=["pi"])
 app.include_router(hub_chat_router, prefix="/api/hub/chat", tags=["hub-chat"])
 app.include_router(hub_chat_admin_router, prefix="/api/admin/chat", tags=["hub-chat-admin"])
+app.include_router(hub_drop_router, prefix="/api/hub/drop", tags=["hub-drop"])
+app.include_router(hub_drop_admin_router, prefix="/api/admin/drop", tags=["hub-drop-admin"])
+app.include_router(admin_networks_router, prefix="/api/admin/networks", tags=["admin-networks"])
 app.include_router(xera_p2p_router, prefix="/api/xera/transfer", tags=["xera-p2p"])
 app.include_router(xera_admin_p2p_router, prefix="/api/admin/xera/p2p", tags=["xera-admin-p2p"])
 app.include_router(xera_admin_vaults_router, prefix="/api/admin/xera/vaults", tags=["xera-admin-vaults"])

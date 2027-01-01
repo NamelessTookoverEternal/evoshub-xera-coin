@@ -55,6 +55,8 @@ const ICON = {
   summary: '<path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/>',
   records: '<path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/>',
   chat: '<path d="M21 12a8 8 0 0 1-11.6 7.1L4 20l1-4.6A8 8 0 1 1 21 12Z"/>',
+  drop: '<path d="M12 3v12m0 0-4-4m4 4 4-4M5 21h14"/>',
+  networks: '<path d="M5 12a7 7 0 0 1 14 0M8.5 12a3.5 3.5 0 0 1 7 0"/><circle cx="12" cy="16" r="1.2"/>',
   gifts: '<path d="M20 12v9H4v-9"/><path d="M2 7h20v5H2z"/><path d="M12 21V7"/><path d="M12 7H8a2.5 2.5 0 010-5C11 2 12 7 12 7z"/><path d="M12 7h4a2.5 2.5 0 000-5C13 2 12 7 12 7z"/>',
 }
 const SECTIONS = [
@@ -64,11 +66,15 @@ const SECTIONS = [
     ['developers', 'Projects', 'Developer projects', 'Projects waiting for a review, and the ones already live.'],
   ]],
   ['Access', [['people', 'People', 'People and roles', 'Everyone with admin access, grouped under their role.']]],
-  ['Rewards', [['gifts', 'Gifts', 'Weekend gifts', 'Gift days, gifts and codes. Only the owner can change these.']]],
+  ['Rewards', [
+    ['gifts', 'Gifts', 'Weekend gifts', 'Gift days, gifts and codes. Only the owner can change these.'],
+    ['drop', 'Free data drop', 'Scheduled free data drop', 'Announce a drop to everyone: the order window, the drop time and the channel. Owner only.'],
+  ]],
+  ['Sales', [['networks', 'Networks', 'Network switches', 'Turn a whole network, or one bundle, off or on. Owner only.']]],
   ['Community', [['chat', 'Chat', 'Chat', 'Reported messages, the General room note and room controls. Owner only.']]],
   ['Records', [['records', 'Reports', 'Reports', 'Totals, and everything that changed, grouped by product.']]],
 ]
-const NEEDS = { overview: () => true, gifts: () => !!(me && me.owner), chat: () => !!(me && me.owner), approvals: () => can('admin:approvals:view'), developers: () => can('developers:submissions:view'), people: () => can('admin:users:view'), records: () => can('admin:audit:view') || can('reports:summary:view') }
+const NEEDS = { overview: () => true, gifts: () => !!(me && me.owner), drop: () => !!(me && me.owner), networks: () => !!(me && me.owner), chat: () => !!(me && me.owner), approvals: () => can('admin:approvals:view'), developers: () => can('developers:submissions:view'), people: () => can('admin:users:view'), records: () => can('admin:audit:view') || can('reports:summary:view') }
 let counts = { approvals: 0, developers: 0 }
 
 function tabs() {
@@ -288,6 +294,68 @@ async function chatAdmin() {
   body.querySelectorAll('[data-mute]').forEach((b) => { b.onclick = () => act(() => call(`/rooms/${encodeURIComponent(b.dataset.room)}/mute`, 'POST', { user_id: Number(b.dataset.mute), hours: 24 })) })
 }
 
+// Owner calls for the drop and network switches.
+async function ownerCall(path, method = 'GET', data) {
+  const res = await fetch(`${API_BASE}/api/admin${path}`, { method, headers: { 'Content-Type': 'application/json', ...authHeaders() }, body: data ? JSON.stringify(data) : undefined })
+  const j = await res.json().catch(() => ({}))
+  if (!res.ok) throw new Error((typeof j.detail === 'string' && j.detail) || `Request failed (${res.status})`)
+  return j
+}
+const stamp = (h) => { const d = new Date(Date.now() + h * 3600e3); d.setMinutes(0, 0, 0); return new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 16) }
+const pretty = (iso) => new Date(iso).toLocaleString(undefined, { weekday: 'short', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' })
+
+// Scheduled free data drop. It announces and counts orders; the codes themselves are posted in the channel.
+async function dropAdmin() {
+  const body = $('acBody')
+  let d
+  try { d = await ownerCall('/drop') } catch (e) { body.innerHTML = `<div class="ac-panel">${esc(e.message)}</div>`; return }
+  const c = d.current
+  const live = c ? `<div class="ac-panel"><b>${esc(c.title)}</b> <span class="ac-meta">${esc(c.phase)}</span>
+      <div class="ac-meta">${esc(c.prize)}</div>
+      <div class="ac-meta">Orders: ${pretty(c.window_start)} to ${pretty(c.window_end)} · ${c.orders_needed} needed · Drop ${pretty(c.drop_at)}</div>
+      <div class="ac-stats" style="margin-top:8px"><div class="ac-stat"><b>${c.people}</b><span>people ordered in the window</span></div><div class="ac-stat"><b>${c.qualified}</b><span>qualify so far</span></div></div>
+      <div class="ac-row" style="flex-direction:row;gap:8px;margin-top:10px"><button class="ac-pill warn" id="acDropEnd">End this drop</button></div></div>` : '<div class="ac-panel">No drop is running. Everyone sees the banner as soon as you publish one.</div>'
+  body.innerHTML = `<h2 class="ac-h">Current drop</h2>${live}
+    <h2 class="ac-h" style="margin-top:22px">New drop</h2>
+    <form class="ac-panel ac-form" id="acDropForm">
+      <label class="ac-meta">Title<input name="title" maxlength="80" value="Free data drop" required></label>
+      <label class="ac-meta">Prize (shown to everyone)<input name="prize" maxlength="120" placeholder="1GB MTN, 40 codes"></label>
+      <label class="ac-meta">Announce at<input type="datetime-local" name="announce_at" value="${stamp(0)}"></label>
+      <label class="ac-meta">Order window opens<input type="datetime-local" name="window_start" value="${stamp(1)}" required></label>
+      <label class="ac-meta">Order window closes<input type="datetime-local" name="window_end" value="${stamp(10)}" required></label>
+      <label class="ac-meta">Paid orders needed<input type="number" name="orders_needed" min="1" max="50" value="3"></label>
+      <label class="ac-meta">Codes drop at<input type="datetime-local" name="drop_at" value="${stamp(12)}" required></label>
+      <label class="ac-meta">Channel link<input name="channel_url" value="/hub/chat.html#updates"></label>
+      <label class="ac-meta">Extra line (optional)<input name="note" maxlength="300" placeholder="Codes go fast, be quick."></label>
+      <button class="ac-btn" type="submit">Publish and announce to everyone</button></form>
+    <p class="ac-meta">Publishing replaces any drop that is running. The normal free data claim is not affected.</p>`
+  const act = async (fn) => { try { await fn(); await dropAdmin() } catch (e) { $('acMsg').textContent = e.message } }
+  const endBtn = $('acDropEnd'); if (endBtn) endBtn.onclick = () => { if (confirm('End this drop now?')) act(() => ownerCall(`/drop/${c.id}/end`, 'POST')) }
+  $('acDropForm').onsubmit = (e) => {
+    e.preventDefault()
+    const f = Object.fromEntries(new FormData(e.target))
+    for (const k of ['announce_at', 'window_start', 'window_end', 'drop_at']) f[k] = new Date(f[k]).toISOString()
+    f.orders_needed = Number(f.orders_needed)
+    act(async () => { await ownerCall('/drop', 'POST', f); msg('Published. Everyone can see it now.', true) })
+  }
+}
+
+// Network switches: the same switches as DashXera, so turning one off here stops sales exactly the same way.
+async function networksAdmin() {
+  const body = $('acBody')
+  let d
+  try { d = await ownerCall('/networks') } catch (e) { body.innerHTML = `<div class="ac-panel">${esc(e.message)}</div>`; return }
+  const set = async (network, bundle, out) => { try { await ownerCall('/networks', 'POST', { network, bundle, out }); await networksAdmin() } catch (e) { $('acMsg').textContent = e.message } }
+  body.innerHTML = `<p class="ac-meta">${d.off_count ? `${d.off_count} switched off by you.` : 'Everything is on.'} Turning a network off stops new orders on it straight away.</p>` + d.networks.map((n) => `
+    <div class="ac-panel"><div class="ac-row" style="flex-direction:row;justify-content:space-between;align-items:center;gap:10px">
+      <div><b>${esc(n.network)}</b> <span class="ac-meta">${n.owner_out ? 'OFF' : `${n.bundles_total - n.bundles_off} of ${n.bundles_total} bundles on`}</span></div>
+      <button class="ac-pill ${n.owner_out ? 'warn' : ''}" data-net="${esc(n.network)}" data-out="${n.owner_out ? 0 : 1}">${n.owner_out ? 'Turn ON' : 'Turn OFF'}</button></div>
+      <details style="margin-top:8px"><summary class="ac-meta">Bundles</summary>${n.bundles.map((b) => `<div class="ac-row" style="flex-direction:row;justify-content:space-between;align-items:center;gap:10px;padding:5px 0">
+        <span>${esc(b.bundle)} <span class="ac-meta">GH\u20b5${esc(b.price)}${b.owner_out ? ' · off' : b.available ? '' : ' · ' + esc(b.reason || 'unavailable')}</span></span>
+        <button class="ac-pill ${b.owner_out ? 'warn' : ''}" data-net="${esc(n.network)}" data-bun="${esc(b.bundle)}" data-out="${b.owner_out ? 0 : 1}">${b.owner_out ? 'ON' : 'OFF'}</button></div>`).join('')}</details></div>`).join('')
+  body.querySelectorAll('[data-net]').forEach((b) => { b.onclick = () => set(b.dataset.net, b.dataset.bun || '', b.dataset.out === '1') })
+}
+
 async function records() {
   const body = $('acBody')
   body.innerHTML = '<p class="ac-meta">Loading\u2026</p>'
@@ -324,6 +392,8 @@ async function render() {
     else if (tab === 'people') await people()
     else if (tab === 'records') await records()
     else if (tab === 'chat') await chatAdmin()
+    else if (tab === 'drop') await dropAdmin()
+    else if (tab === 'networks') await networksAdmin()
     else if (tab === 'gifts') await (await import('./admin-console-gifts.js')).mountGifts($('acBody'))
   } catch (e) { msg(e.message) }
   tabs()

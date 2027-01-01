@@ -1,4 +1,5 @@
 // Hub Chat: Updates (the same public feed as /updates, read only), the General room and the Friends room.
+import { avatarUrl, paint } from './hub-avatar.js';
 import { initTheme } from './hub-theme.js';
 import { mountHubShell } from './hub-shell.js';
 import { apiFetch } from './hub-api.js';
@@ -98,6 +99,7 @@ async function poll(first) {
 function bubble(m, room) {
     const row = el('div', `hc-m${m.mine ? ' me' : ''}`); row.dataset.id = m.id;
     const b = el('div', 'hc-b');
+    if (!m.mine) { const a = el('span', 'hc-av', String(m.who || '?').trim().charAt(0).toUpperCase()); row.append(a); paint(a, avatarUrl(m.user_id, m.avatar_v)); }
     if (!m.mine) b.append(el('div', 'hc-n', m.who));
     b.append(el('div', 'hc-t', m.body), el('div', 'hc-ts', time(m.at)));
     const acts = el('div', 'hc-acts'); acts.hidden = true;

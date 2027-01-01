@@ -3,12 +3,13 @@
 import { XERA_API } from './xera-public.js'
 import { getToken, isLoggedIn, onAuthChange } from './evos-session.js'
 import { chatCounts } from './chat-unread.js'
+import { getDrop, bellLine } from './hub-drop.js'
 
 const MUTE_KEY = 'evoxera_notify_mute'
 const SEEN_KEY = 'evoxera_notify_seen'
 const POS_KEY = 'evoxera_notify_pos'
 const API = `${XERA_API}/api/xera/notify`
-let state = { items: [], unread: 0, chat: 0, open: false, push: false, key: '' }
+let state = { items: [], unread: 0, chat: 0, drop: null, open: false, push: false, key: '' }
 let root = null, timer = null, audioCtx = null
 
 const store = {
@@ -88,7 +89,7 @@ function css() {
 function render() {
   if (!root) return
   const chatLine = state.chat ? `<a class="i u" href="/hub/chat.html"><div>💬</div><div><b>${state.chat} new in your chats</b><span>Updates, General and Friends</span></div></a>` : ''
-  const list = chatLine + (state.items.length
+  const list = bellLine(state.drop) + chatLine + (state.items.length
     ? state.items.map((n) => `<a class="i ${n.read_at ? '' : 'u'}" href="${esc(n.url)}"><div>${ICON[n.kind] || '🔔'}</div><div><b>${esc(n.title)}</b><span>${esc(n.body)}</span></div><em>${ago(n.created_at)}</em><button class="x" type="button" data-del="${Number(n.id)}" aria-label="Delete notification" title="Delete">✕</button></a>`).join('')
     : '<div class="e">Nothing yet. Order, claim and mining alerts will show here.</div>')
   const canPush = 'Notification' in window && 'serviceWorker' in navigator && 'PushManager' in window && state.key
@@ -155,6 +156,7 @@ async function refresh(first = false) {
     if (newest > seen) store.set(SEEN_KEY, String(newest))
     state.items = r.items; state.unread = r.unread
     try { const c = await chatCounts({ updates: false }); state.chat = c.general + c.friends } catch (_e) { state.chat = 0 }
+    try { state.drop = await getDrop() } catch (_e) { state.drop = null }
     render()
     try { window.dispatchEvent(new Event('evos-bell-count')) } catch (_e) { /* ignore */ }
   } catch (_e) { /* offline: try again next tick */ }

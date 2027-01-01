@@ -4,8 +4,10 @@ import { mountHubShell } from './hub-shell.js';
 import { guestGate } from './guest-access.js';
 import { apiFetch } from './hub-api.js';
 import { mountPiCard } from './pi-card.js';
+import { avatarUrl, rememberMine, paint, shrink } from './hub-avatar.js';
 
 initTheme();
+let me = { id: 0, v: null };   // my id and picture version, filled in once the profile loads
 
 const PRODUCTS = [
     { key: 'evosdata', name: 'EVOS Data', href: '/evosdata', color: '#12b886', icon: '<path d="M4 18v-3M9.3 18v-6M14.7 18v-9M20 18V4"/>' },
@@ -28,6 +30,8 @@ async function load() {
     let data = null;
     try { data = await apiFetch('/api/hub/profile'); } catch (e) { /* offline: keep the local details */ }
     if (data && data.status === 'ok') {
+        rememberMine(data.id, data.avatar_v);
+        me = { id: data.id, v: data.avatar_v };
         drawMe(data);
         drawProducts(data.products || {});
         if (data.products && data.products.xera && !(document.documentElement.dataset.edition === 'pi' && document.documentElement.dataset.xera === 'hidden')) loadMining();
@@ -43,10 +47,58 @@ function drawMe(d) {
     const since = d.member_since ? ` · Member since ${new Date(d.member_since + 'T00:00:00').toLocaleDateString(undefined, { month: 'short', year: 'numeric' })}` : '';
     document.getElementById('hpMe').innerHTML = `
         <div class="hp-me-row">
-            <div class="hp-av" aria-hidden="true">${esc(initial)}</div>
+            <button type="button" class="hp-av hp-av-btn" id="hpAv" aria-label="Change profile picture">${esc(initial)}<span class="hp-cam" aria-hidden="true">&#128247;</span></button>
             <div><div class="hp-name">${esc(d.name || d.username || 'Your account')}</div>
             <div class="hp-sub">${d.username ? '@' + esc(d.username) : ''}${esc(since)}</div></div>
-        </div>`;
+        </div>
+        <input type="file" id="hpFile" accept="image/jpeg,image/png,image/webp" hidden/>
+        <p class="hp-note" id="hpAvNote" style="margin:8px 0 0" hidden></p>`;
+    const btn = document.getElementById('hpAv');
+    paint(btn, avatarUrl(me.id, me.v));
+    btn.addEventListener('click', openSheet);
+    document.getElementById('hpFile').addEventListener('change', onPick);
+}
+
+function avNote(t, bad) { const n = document.getElementById('hpAvNote'); if (n) { n.hidden = !t; n.textContent = t || ''; n.style.color = bad ? '#ff6b6b' : ''; } }
+
+function openSheet() {
+    if (document.getElementById('hpSheet')) return;
+    const w = document.createElement('div');
+    w.id = 'hpSheet'; w.className = 'hp-sheet-back';
+    w.innerHTML = `<div class="hp-sheet" role="dialog" aria-label="Change photo">
+        <b>Change photo</b>
+        <button type="button" class="hp-pill" data-a="cam">&#128247; Take a photo</button>
+        <button type="button" class="hp-pill" data-a="pick">&#128444; Choose from gallery</button>
+        ${me.v ? '<button type="button" class="hp-pill hf-ghost" data-a="del">&#128465; Remove photo</button>' : ''}
+        <p class="hp-note" style="margin:4px 0 0">Cropped to a circle. Shows on Profile, Friends and chat.</p>
+        <button type="button" class="hp-pill hf-ghost" data-a="x">Cancel</button></div>`;
+    document.body.append(w);
+    const close = () => w.remove();
+    w.addEventListener('click', async (e) => {
+        if (e.target === w) return close();
+        const a = e.target.closest('button')?.dataset.a;
+        if (!a) return;
+        const f = document.getElementById('hpFile');
+        if (a === 'x') return close();
+        if (a === 'cam') { f.setAttribute('capture', 'user'); f.click(); close(); }
+        if (a === 'pick') { f.removeAttribute('capture'); f.click(); close(); }
+        if (a === 'del') { close(); try { await apiFetch('/api/hub/avatar', { method: 'DELETE' }); me.v = null; rememberMine(me.id, null); location.reload(); } catch (err) { avNote('Could not remove it. Try again.', true); } }
+    });
+}
+
+async function onPick(e) {
+    const file = e.target.files && e.target.files[0];
+    e.target.value = '';
+    if (!file) return;
+    avNote('Uploading\u2026');
+    try {
+        const image = await shrink(file);
+        const r = await apiFetch('/api/hub/avatar', { method: 'POST', body: JSON.stringify({ image }) });
+        if (r.status !== 'ok') throw new Error(r.detail || 'Could not save the picture.');
+        me.v = r.avatar_v; rememberMine(me.id, r.avatar_v);
+        paint(document.getElementById('hpAv'), avatarUrl(me.id, r.avatar_v));
+        avNote('Saved. Your new picture shows everywhere.');
+    } catch (err) { avNote(err.message || 'Could not save the picture.', true); }
 }
 
 function drawProducts(used) {

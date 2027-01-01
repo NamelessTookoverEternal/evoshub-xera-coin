@@ -143,13 +143,19 @@ def messages(db, uid: int, room_id: str, after: int = 0) -> dict:
     if ids:
         for u in db.table("users").select("id,username").in_("id", ids).execute().data or []:
             names[int(u["id"])] = u.get("username") or "user"
+    try:
+        from xera import hub_avatar as _av
+        avs = _av.versions(db, ids) if ids else {}
+    except Exception:
+        avs = {}
     owner = room.get("owner_id")
     can_moderate = bool(owner) and int(owner) == uid
     return {
         "room": {"id": room_id, "pinned": room.get("pinned") or "", "links_allowed": bool(room.get("links_allowed")),
                  "frozen": bool(room.get("frozen")), "can_moderate": can_moderate, "muted": is_muted(db, room_id, uid)},
         "messages": [{"id": int(r["id"]), "who": names.get(int(r["user_id"]), "user"), "user_id": int(r["user_id"]),
-                      "mine": int(r["user_id"]) == uid, "body": r["body"], "at": r["created_at"]} for r in rows],
+                      "mine": int(r["user_id"]) == uid, "body": r["body"], "at": r["created_at"],
+                      "avatar_v": avs.get(int(r["user_id"]))} for r in rows],
     }
 
 

@@ -2,6 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8"/>
+<meta name="gridinsoft-key" content="1tl8ae7nwo2skas3en8nn39sia2y8i47r5jj7fcqbwkey6o4aogodzc13sb64zbl" />
 <meta name="viewport" content="width=device-width,initial-scale=1.0,maximum-scale=1.0,viewport-fit=cover"/>
 <meta name="theme-color" content="#060810"/>
 <meta name="description" content="EVOS HUB — your gateway to the EVOXERA ecosystem."/>
@@ -20,6 +21,8 @@
     <header class="hub-topbar" id="hubTopbar"></header>
 
     <main class="hub-main hub-home">
+
+      <div id="dropBanner"></div>
 
       <!-- Greeting -->
       <section class="hh-greet" aria-label="Greeting">
@@ -44,11 +47,42 @@
         <a class="hh-app" href="/xera"><span class="hh-tile" style="--c:#5b6cff"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 6l12 12M18 6L6 18"/></svg><img src="/assets/images/xeracoin-round.png" alt="" width="64" height="64" decoding="async"></span><span class="hh-app-name">XERA</span></a>
         <a class="hh-app" href="/evosdata"><span class="hh-tile" style="--c:#12b886"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 18v-3M9.3 18v-6M14.7 18v-9M20 18V4"/></svg><img src="/assets/images/evos-data.jpeg" alt="" width="64" height="64" decoding="async"></span><span class="hh-app-name">EVOS Data</span></a>
         <a class="hh-app" href="/evosgpt"><span class="hh-tile" style="--c:#f59f00"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><rect x="7" y="7" width="10" height="10" rx="2"/><circle cx="12" cy="12" r="1.8"/><path d="M12 2.5v3M12 18.5v3M2.5 12h3M18.5 12h3"/></svg><img src="/assets/images/evosgpt.jpeg" alt="" width="64" height="64" decoding="async"></span><span class="hh-app-name">EVOSGPT</span></a>
-        <a class="hh-app" href="/games/evolution-1-lanes/"><span class="hh-tile" style="--c:#e8590c"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="14" cy="5" r="2"/><path d="M5 21l4-7 3 2 2-5 4 3M9 14l-1-4 5-2"/></svg></span><span class="hh-app-name">Evolution 1</span></a>
-        <a class="hh-app" href="/website-creation.html"><span class="hh-tile" style="--c:#1c7ed6"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="7" width="18" height="12" rx="2"/><path d="M8 7V5a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2M3 12.5h18"/></svg><img src="/assets/images/website-creation.jpeg" alt="" width="64" height="64" decoding="async"></span><span class="hh-app-name">Website Creation</span></a>
-        <a class="hh-app hh-app--soon" href="#" aria-disabled="true" tabindex="-1"><span class="hh-tile" style="--c:#9c36b5"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c2.4 2.5 3.4 5.5 3.4 9s-1 6.5-3.4 9c-2.4-2.5-3.4-5.5-3.4-9s1-6.5 3.4-9z"/></svg><img src="/assets/images/marketplace.jpeg" alt="" width="64" height="64" decoding="async"></span><span class="hh-app-name">Marketplace</span></a>
+        <a class="hh-app hh-app--soon" href="#" aria-disabled="true" tabindex="-1"><span class="hh-tile" style="--c:#7048e8"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M2 9l10-5 10 5-10 5z"/><path d="M6 11.5V16c0 1.4 2.7 3 6 3s6-1.6 6-3v-4.5M22 9v6"/></svg></span><span class="hh-app-name">Evox School<small class="hh-soon">Coming soon</small></span></a>
+        <button type="button" class="hh-app hh-app--folder" data-folder="developers" aria-haspopup="dialog"><span class="hh-tile" style="--c:#0b7285"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M8 8l-4 4 4 4M16 8l4 4-4 4M13.5 5l-3 14"/></svg></span><span class="hh-app-name">Developers</span></button>
+        <button type="button" class="hh-app hh-app--folder" data-folder="fun" aria-haspopup="dialog"><span class="hh-tile" style="--c:#e8590c"><span class="hh-fold"><i><img src="/assets/images/Evolution_ The Runner 1-Lanes.png" alt="" loading="lazy"></i></span></span><span class="hh-app-name">Games</span></button>
+        <button type="button" class="hh-app hh-app--folder" data-folder="business" aria-haspopup="dialog"><span class="hh-tile" style="--c:#1c7ed6"><span class="hh-fold"><i><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="7" width="18" height="12" rx="2"/><path d="M8 7V5a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></svg><img src="/assets/images/website-creation.jpeg" alt="" loading="lazy"></i><i><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c2.4 2.5 3.4 5.5 3.4 9s-1 6.5-3.4 9c-2.4-2.5-3.4-5.5-3.4-9s1-6.5 3.4-9z"/></svg><img src="/assets/images/marketplace.jpeg" alt="" loading="lazy"></i></span></span><span class="hh-app-name">Business Tools</span></button>
+        <button type="button" class="hh-app hh-app--folder" data-folder="about" aria-haspopup="dialog"><span class="hh-tile" style="--c:#5b6cff"><span class="hh-fold"><i><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 6l5-2 6 2 5-2v14l-5 2-6-2-5 2z"/><path d="M9 4v14M15 6v14"/></svg></i><i><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M7 3h7l4 4v14H7z"/><path d="M14 3v4h4M9.5 12h5M9.5 15.5h5"/></svg></i><i><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="8" r="3.6"/><path d="M5 20c.8-3.6 3.6-5.4 7-5.4s6.2 1.8 7 5.4"/></svg></i></span></span><span class="hh-app-name">About</span></button>
         <!-- admin-curated extras are appended here by hub-dashboard.js -->
       </div>
+      <div class="hh-sheet" id="folderSheet" hidden>
+        <div class="hh-sheet-scrim" data-close></div>
+        <div class="hh-sheet-panel" role="dialog" aria-modal="true" aria-labelledby="folderTitle">
+          <span class="hh-sheet-grab" aria-hidden="true"></span>
+          <h3 id="folderTitle"></h3>
+          <div class="hh-grid hh-sheet-grid" id="folderBody"></div>
+        </div>
+      </div>
+      <template id="folder-developers">
+          <button type="button" class="hh-app hh-app--plus" data-dev-add><span class="hh-tile hh-tile--plus" style="--c:#0b7285"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg></span><span class="hh-app-name">Submit a project<small class="hh-soon">Waitlist</small></span></button>
+          <p class="hh-note"><b>Developer Integrations</b> is for outside developers and independent projects. Send your project and it joins the review waitlist. Nothing is enabled until EVOXERA approves it, and approved projects are listed here as partner integrations, separate from EVOXERA products. No integrations are listed yet.</p>
+      </template>
+      <template id="folder-business">
+          <a class="hh-app" href="/website-creation.html"><span class="hh-tile" style="--c:#1c7ed6"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="7" width="18" height="12" rx="2"/><path d="M8 7V5a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2M3 12.5h18"/></svg><img src="/assets/images/website-creation.jpeg" alt="" width="64" height="64" decoding="async"></span><span class="hh-app-name">Website Creation</span></a>
+          <a class="hh-app hh-app--soon" href="#" aria-disabled="true" tabindex="-1"><span class="hh-tile" style="--c:#9c36b5"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c2.4 2.5 3.4 5.5 3.4 9s-1 6.5-3.4 9c-2.4-2.5-3.4-5.5-3.4-9s1-6.5 3.4-9z"/></svg><img src="/assets/images/marketplace.jpeg" alt="" width="64" height="64" decoding="async"></span><span class="hh-app-name">Marketplace</span></a>
+      </template>
+      <template id="folder-about">
+          <a class="hh-app" href="/evoxera_master_roadmap_frontend.html"><span class="hh-tile" style="--c:#1c7ed6"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="7" width="18" height="12" rx="2"/><path d="M8 7V5a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2M3 12.5h18"/></svg><img src="/assets/images/Evoxera Technological Master Roadmap.png" alt="" width="64" height="64" decoding="async"></span><span class="hh-app-name">Roadmap</span></a>
+          <a class="hh-app" href="/company-whitepaper.html"><span class="hh-tile" style="--c:#5b6cff"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M7 3h7l4 4v14H7z"/><path d="M14 3v4h4M9.5 12h5M9.5 15.5h5"/></svg></span><span class="hh-app-name">Whitepaper</span></a>
+          <a class="hh-app" href="/founder.html"><span class="hh-tile" style="--c:#e8590c"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="8" r="3.6"/><path d="M5 20c.8-3.6 3.6-5.4 7-5.4s6.2 1.8 7 5.4"/></svg></span><span class="hh-app-name">Founder</span></a>
+      </template>
+      <template id="folder-fun">
+          <a class="hh-app" href="/games/evolution-1-lanes/"><span class="hh-tile" style="--c:#e8590c"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="14" cy="5" r="2"/><path d="M5 21l4-7 3 2 2-5 4 3M9 14l-1-4 5-2"/></svg><img src="/assets/images/Evolution_ The Runner 1-Lanes.png" alt="" width="64" height="64" decoding="async"></span><span class="hh-app-name">Evolution 1</span></a>
+          <a class="hh-app" href="/games/xera-merge/"><span class="hh-tile" style="--c:#2f9e44"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="3.5" y="3.5" width="7" height="7" rx="1.6"/><rect x="13.5" y="3.5" width="7" height="7" rx="1.6"/><rect x="3.5" y="13.5" width="7" height="7" rx="1.6"/><rect x="13.5" y="13.5" width="7" height="7" rx="1.6"/></svg></span><span class="hh-app-name">XERA Merge</span></a>
+          <a class="hh-app" href="/games/xera-miner/"><span class="hh-tile" style="--c:#d9822b"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="5"/><path d="M12 2.5v3M12 18.5v3M2.5 12h3M18.5 12h3M5.3 5.3l2 2M16.7 16.7l2 2M18.7 5.3l-2 2M7.3 16.7l-2 2"/></svg></span><span class="hh-app-name">XERA Miner</span></a>
+          <a class="hh-app" href="/games/xera-runner/"><span class="hh-tile" style="--c:#ce1126"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="14" cy="5" r="2"/><path d="M12 8l-3 4 3 2 1 5M12 8l4 3 3-1M9 12l-3 2M13 14l-3 5"/><path d="M3 21h18"/></svg></span><span class="hh-app-name">XERA Runner</span></a>
+          <a class="hh-app" href="/games/xera-dodge/"><span class="hh-tile" style="--c:#c2255c"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="8" cy="7" r="3.2"/><circle cx="16.5" cy="14.5" r="2.4"/><path d="M12 19.5a3 3 0 1 0 0 .01M4 15l3 3"/></svg></span><span class="hh-app-name">XERA Dodge</span></a>
+          <a class="hh-app" href="/games/xera-hop/"><span class="hh-tile" style="--c:#7048e8"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="6" r="2.6"/><path d="M3 20h6M15 15h6M9 20l1.5-6.5M12 8.6l2.6 6.4"/></svg></span><span class="hh-app-name">XERA Hop</span></a>
+      </template>
 
       <!-- Last 3 items only -->
       <h2 class="hub-section-title" id="activityTitle">Recent activity</h2>
@@ -70,7 +104,11 @@
 </div>
 
 <script type="module" src="../../js/hub-dashboard.js"></script>
+<script type="module" src="../../js/hub-drop.js"></script>
+<script type="module" src="../../js/hub-folders.js"></script>
+<script type="module" src="../../js/developers-form.js"></script>
 <script src="/hub-back.js" defer></script>
 <script src="/product-switches.js" data-api="%VITE_API_BASE_URL%" defer></script>
+<script src="/free-data-tab.js" data-product="hub" defer></script>
 </body>
 </html>

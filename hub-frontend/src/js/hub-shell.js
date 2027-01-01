@@ -6,6 +6,7 @@
 
 import { getUser, logout, isLoggedIn } from './evos-session.js';
 import { apiFetch } from './hub-api.js';
+import { mineUrl, paint } from './hub-avatar.js';
 
 const NAV_ITEMS = [
     { key: 'overview',   label: 'Home',       href: '/appevoxera', icon: 'grid' },
@@ -96,6 +97,9 @@ export function mountHubShell(activeKey) {
             <span class="hub-avatar hub-avatar-sm">${initial}</span>
         `;
     }
+
+    const mine = mineUrl();
+    if (mine) document.querySelectorAll('.hub-avatar').forEach((a) => paint(a, mine));
 
     const bottomNav = document.getElementById('hubBottomNav');
     if (bottomNav) {

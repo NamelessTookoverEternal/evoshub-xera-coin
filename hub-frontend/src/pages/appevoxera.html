@@ -64,6 +64,8 @@
         <h1 class="ah-greet-name">Hi, <span id="welcomeName">there</span> <span aria-hidden="true">&#128075;</span></h1>
       </section>
 
+      <div id="dropBanner"></div>
+
       <!-- One XERA status card; tapping it opens XERA. Values are fetched, never invented. -->
       <a class="ah-xera" id="xeraStatusCard" href="/xera" data-state="loading" aria-label="Open XERA">
         <img class="ah-xera-coin" src="/assets/images/xeracoin-round.png" alt="" width="64" height="64" onerror="this.style.visibility='hidden'">
@@ -179,6 +181,7 @@
   </div>
 
   <script type="module" src="../js/appevoxera.js"></script>
+  <script type="module" src="../js/hub-drop.js"></script>
   <script type="module" src="../js/developers-form.js"></script>
 <script src="/hub-back.js" defer></script>
 <script src="/product-switches.js" data-api="%VITE_API_BASE_URL%" defer></script>

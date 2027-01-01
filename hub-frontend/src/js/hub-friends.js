@@ -2,6 +2,7 @@ import { initTheme } from './hub-theme.js';
 import { mountHubShell } from './hub-shell.js';
 import { guestGate } from './guest-access.js';
 import { apiFetch } from './hub-api.js';
+import { avatarUrl, paint } from './hub-avatar.js';
 
 initTheme();
 
@@ -47,6 +48,7 @@ function draw() {
         const sw = document.getElementById('hfNudgeOn');
         if (sw) sw.addEventListener('change', () => apiFetch('/api/hub/chat/nudge-settings', { method: 'POST', body: JSON.stringify({ allow: sw.checked }) }).catch(() => {}));
     }
+    window.setTimeout(() => document.querySelectorAll('[data-av]').forEach((n) => paint(n, n.dataset.av)), 0);
     document.getElementById('hfTitle').textContent = `My friends \u00b7 ${d.friends.length} joined`;
     const list = document.getElementById('hfList');
     list.innerHTML = d.friends.length ? d.friends.map((f) => {
@@ -57,7 +59,7 @@ function draw() {
         const nudge = quiet >= 3 && d.nudge_ok !== false
             ? (f.can_nudge ? `<button type="button" class="hp-pill hf-ghost" data-nudge="${f.friend_id}">\u{1F44B} Nudge</button>` : `<span class="hp-sub">${f.nudged ? 'Nudged' : ''}</span>`) : '';
         const act = quiet >= 3 ? `<span class="hp-sub">quiet ${quiet} days</span>` : '<span class="hp-sub" style="color:#3ddc97">active</span>';
-        return `<div class="hf-row"><div><div class="hf-name">${esc(f.name)}</div><div class="hp-sub">${sub}</div><div>${act}</div></div><div class="hf-btns" style="justify-content:flex-end">${nudge}${btn}</div></div>`;
+        return `<div class="hf-row"><span class="hp-av hf-av" data-av="${avatarUrl(f.friend_id, f.avatar_v)}">${esc(String(f.name || '?').trim().charAt(0).toUpperCase())}</span><div style="flex:1;min-width:0"><div class="hf-name">${esc(f.name)}</div><div class="hp-sub">${sub}</div><div>${act}</div></div><div class="hf-btns" style="justify-content:flex-end">${nudge}${btn}</div></div>`;
     }).join('') : '<p class="hp-note" style="margin:10px 0">Nobody yet. Share your link and friends who join and place a first paid order will show up here.</p>';
     list.querySelectorAll('[data-nudge]').forEach((b) => b.addEventListener('click', () => nudge(Number(b.dataset.nudge), b)));
     list.querySelectorAll('[data-claim]').forEach((b) => b.addEventListener('click', () => claim(Number(b.dataset.claim), b)));
