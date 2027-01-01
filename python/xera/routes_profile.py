@@ -10,6 +10,7 @@ from pydantic import BaseModel
 
 from utils.xera_supabase import supabase
 from xera import hub_referrals as hr
+from xera.hub_chat import last_active as hc_last_active
 from xera.referrals import mask_username
 from xera.user_auth import verify_user_token, XeraTokenInvalid
 
@@ -90,13 +91,40 @@ def _order_rules():
     return spin._PAID_STATUSES, gift_day.EXCLUDED_SOURCES
 
 
+def _add_activity(uid: int, items: list) -> None:
+    """Days each friend has been quiet, and whether a nudge is allowed right now. Never breaks the list."""
+    from datetime import datetime, timedelta, timezone
+    try:
+        ids = [f["friend_id"] for f in items]
+        active = hc_last_active(supabase, ids)
+        off = {int(r["user_id"]) for r in (supabase.table("chat_nudge_optout").select("user_id").in_("user_id", ids[:300]).execute().data or [])} if ids else set()
+        since = (datetime.now(timezone.utc) - timedelta(days=3)).isoformat()
+        recent = {int(r["to_user"]) for r in (supabase.table("chat_nudges").select("to_user").eq("from_user", uid).gte("at", since).execute().data or [])}
+        now = datetime.now(timezone.utc)
+        for f in items:
+            t = active.get(f["friend_id"]) or f.get("joined") or ""
+            try:
+                dt = datetime.fromisoformat(str(t).replace("Z", "+00:00"))
+                if dt.tzinfo is None:
+                    dt = dt.replace(tzinfo=timezone.utc)
+                f["quiet_days"] = max(0, (now - dt).days)
+            except ValueError:
+                f["quiet_days"] = 0
+            f["can_nudge"] = f["friend_id"] not in off and f["friend_id"] not in recent
+            f["nudged"] = f["friend_id"] in recent
+    except Exception:  # noqa: BLE001
+        pass
+
+
 @router.get("/friends")
 def hub_friends(authorization: str = Header(default="")):
     uid = _user_id(authorization)
     me, cfg = _me(uid), hr.load_config(supabase)
     paid, excluded = _order_rules()
     items = hr.friends(supabase, uid, me.get("referral_code") or "", cfg, paid, excluded, mask_username)
+    _add_activity(uid, items)
     return {"status": "ok", "enabled": bool(cfg["enabled"]), "code": me.get("referral_code") or "",
+            "nudges_on": not (supabase.table("chat_nudge_optout").select("user_id").eq("user_id", uid).limit(1).execute().data or []),
             "link": f"https://evoshub.xyz/xera/invite?ref={me.get('referral_code') or ''}",
             "friends": items, "claimable": sum(1 for f in items if f["state"] == "claimable"),
             "min_order_cedi": cfg["min_order_cedi"],

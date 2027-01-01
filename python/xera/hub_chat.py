@@ -201,3 +201,59 @@ def report(db, uid: int, message_id: int, reason: str) -> None:
         raise ChatError(400, "You cannot report your own message.")
     db.table("chat_reports").upsert({"message_id": message_id, "room_id": m["room_id"], "reporter_id": uid, "reason": clean(reason)[:200]},
                                     on_conflict="message_id,reporter_id").execute()
+
+
+# ---------------------------------------------------------------- unread counts
+def unread(db, uid: int, seen: dict) -> dict:
+    """New messages per room since the last message id the phone has seen, plus the newest id so a phone that
+    has never opened a room can start counting from now. Only rooms this person may be in."""
+    allowed = {r["id"] for r in rooms_for(db, uid)}
+    out = {}
+    for room_id, last in (seen or {}).items():
+        if room_id not in allowed:
+            continue
+        last = max(0, int(last))
+        rows = (db.table("chat_messages").select("id,user_id").eq("room_id", room_id).eq("deleted", False)
+                .gt("id", last).order("id", desc=True).limit(100).execute().data or [])
+        out[room_id] = {"n": sum(1 for r in rows if int(r["user_id"]) != uid), "latest": int(rows[0]["id"]) if rows else last}
+    return out
+
+
+# ---------------------------------------------------------------- nudges
+NUDGE_DAYS = 3
+
+
+def nudge(db, uid: int, friend_id: int) -> None:
+    """Say hi to a friend who has gone quiet. Only between people in the same referral group, once per 3 days."""
+    if friend_id == uid:
+        raise ChatError(400, "You cannot nudge yourself.")
+    if owner_of(db, friend_id) != uid:
+        raise ChatError(403, "You can only nudge friends who joined with your code.")
+    if (db.table("chat_nudge_optout").select("user_id").eq("user_id", friend_id).limit(1).execute().data or []):
+        raise ChatError(409, "This friend has turned nudges off.")
+    since = (now() - timedelta(days=NUDGE_DAYS)).isoformat()
+    if (db.table("chat_nudges").select("id").eq("from_user", uid).eq("to_user", friend_id).gte("at", since).limit(1).execute().data or []):
+        raise ChatError(429, f"You already nudged them in the last {NUDGE_DAYS} days.")
+    db.table("chat_nudges").insert({"from_user": uid, "to_user": friend_id}).execute()
+
+
+def set_nudges(db, uid: int, allow: bool) -> None:
+    if allow:
+        db.table("chat_nudge_optout").delete().eq("user_id", uid).execute()
+    else:
+        db.table("chat_nudge_optout").upsert({"user_id": uid}).execute()
+
+
+def last_active(db, ids: List[int]) -> dict:
+    """Most recent sign of life per friend: a chat message or an order (joining counts too, from the caller)."""
+    out = {}
+    if not ids:
+        return out
+    ids = ids[:300]
+    for r in db.table("chat_messages").select("user_id,created_at").in_("user_id", ids).order("id", desc=True).limit(1500).execute().data or []:
+        out.setdefault(int(r["user_id"]), str(r["created_at"]))
+    for r in db.table("orders").select("user_id,created_at").in_("user_id", ids).order("created_at", desc=True).limit(1500).execute().data or []:
+        u, t = int(r["user_id"]), str(r["created_at"])
+        if u not in out or t > out[u]:
+            out[u] = t
+    return out

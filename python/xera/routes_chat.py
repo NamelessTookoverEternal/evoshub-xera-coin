@@ -47,6 +47,42 @@ def rooms(authorization: str = Header(default="")):
     return {"rooms": _run(hc.rooms_for, _user_id(authorization))}
 
 
+@router.get("/unread")
+def unread(seen: str = "", authorization: str = Header(default="")):
+    """seen = 'general:12,friends:5:30' style is awkward, so use room=id pairs: general=12;friends:5=30"""
+    pairs = {}
+    for part in seen.split(";")[:6]:
+        if "=" in part:
+            k, v = part.rsplit("=", 1)
+            if v.isdigit():
+                pairs[k[:40]] = int(v)
+    return {"unread": hc.unread(supabase, _user_id(authorization), pairs)}
+
+
+class NudgeBody(BaseModel):
+    friend_id: int
+
+
+class NudgeSettings(BaseModel):
+    allow: bool
+
+
+@router.post("/nudge")
+def nudge(body: NudgeBody, authorization: str = Header(default="")):
+    uid = _user_id(authorization)
+    _run(hc.nudge, uid, body.friend_id)
+    me = (supabase.table("users").select("username").eq("id", uid).limit(1).execute().data or [{}])[0].get("username") or "A friend"
+    from xera.notifications import notify
+    notify(body.friend_id, "chat", f"{me} says hi", "Your friends group is quiet. Come and say something!", "/hub/chat.html#friends")
+    return {"status": "ok"}
+
+
+@router.post("/nudge-settings")
+def nudge_settings(body: NudgeSettings, authorization: str = Header(default="")):
+    _run(hc.set_nudges, _user_id(authorization), body.allow)
+    return {"status": "ok"}
+
+
 @router.get("/rooms/{room_id}/messages")
 def room_messages(room_id: str, after: int = 0, authorization: str = Header(default="")):
     return _run(hc.messages, _user_id(authorization), room_id, max(0, after))

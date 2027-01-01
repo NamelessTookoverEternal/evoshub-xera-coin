@@ -73,17 +73,17 @@ function isMiningLocked() { return !!$('walletView') && $('walletView').classLis
 // Master switch for the on-chain wallet screen: xera_chain_config.onchain_enabled, via GET /chain/config.
 // Stays false (screen closed, button hidden) until the server says true, and on any error.
 let onchainEnabled = false;
+// Moving XERA on-chain is paused while the in-app exchange opens. The server still decides; this only hides the buttons.
 function applyOnchainGate() {
     const btn = $('openChainClaim');
     if (btn) { btn.hidden = !onchainEnabled; btn.style.display = onchainEnabled ? '' : 'none'; }
-    // Withdraw chips (= the on-chain claim): SOON while the master switch is off, a link to the claim screen once it is on.
+    // Withdraw chips (= moving XERA on-chain): paused for now, so always SOON. Wallet linking is separate and stays on.
     document.querySelectorAll('[data-withdraw-chip]').forEach((chip) => {
         const soon = chip.querySelector('.soon');
-        if (soon) soon.hidden = onchainEnabled;
-        chip.style.cursor = onchainEnabled ? 'pointer' : '';
-        chip.onclick = onchainEnabled ? () => { window.location.href = '/xera-wallet.html'; } : null;
-        chip.onkeydown = onchainEnabled ? (e) => { if (e.key === 'Enter') window.location.href = '/xera-wallet.html'; } : null;
-        if (onchainEnabled) { chip.setAttribute('role', 'link'); chip.tabIndex = 0; } else { chip.removeAttribute('role'); chip.removeAttribute('tabindex'); }
+        if (soon) soon.hidden = false;
+        chip.style.cursor = '';
+        chip.onclick = null; chip.onkeydown = null;
+        chip.removeAttribute('role'); chip.removeAttribute('tabindex');
     });
     window.__xeraOnchainEnabled = onchainEnabled;
 }
@@ -102,7 +102,18 @@ async function loadOnchainGate() {
 }
 document.addEventListener('DOMContentLoaded', () => { applyOnchainGate(); loadOnchainGate(); });
 
+// The Trade tab shows the exchange page in a frame; the page reports its height so the frame fits it exactly.
+window.addEventListener('message', (e) => {
+    if (e.origin !== location.origin) return;
+    const f = $('tradeFrame');
+    const d = e.data;
+    if (!f || e.source !== f.contentWindow || !d || d.type !== 'xera-exchange-height') return;
+    const h = Number(d.h);
+    if (h > 0 && h < 20000) f.style.height = Math.ceil(h) + 'px';
+});
+
 function switchTab(name) {
+    if (name === 'trade') { const f = $('tradeFrame'); if (f && !f.getAttribute('src')) f.setAttribute('src', f.dataset.src); }
     if (name === 'chain' && !onchainEnabled) name = 'wallet';
     if (isMiningLocked() && !LOCK_FREE_TABS.includes(name)) name = 'mine';
     if (isGuest() && GATED_TABS[name]) { askSignIn(GATED_TABS[name]); return; }
@@ -117,6 +128,7 @@ function switchTab(name) {
 
 document.querySelectorAll('[data-tab]').forEach((btn) => btn.addEventListener('click', () => switchTab(btn.dataset.tab)));
 document.querySelectorAll('[data-goto]').forEach((btn) => btn.addEventListener('click', () => switchTab(btn.dataset.goto)));
+document.querySelectorAll('.chip[data-goto]').forEach((chip) => chip.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); switchTab(chip.dataset.goto); } }));
 
 // ================= ACTIVITY =================
 
@@ -302,7 +314,8 @@ function renderDaily(daily) {
         : 'Claim daily to start a streak';
 
     // Dashboard mini card (same data, compact)
-    $('rewardsMiniDash').hidden = false;
+    // Only show the strip under the mining card while a claim is ready; once claimed it disappears until the next reward.
+    $('rewardsMiniDash').hidden = !daily.can_claim;
     $('dailyAmountDash').textContent = fmt(daily.reward_amount);
     $('dailyStreakDash').textContent = daily.streak > 0 ? `${daily.streak}-day streak` : 'Start a streak';
 
@@ -525,10 +538,27 @@ async function refreshBalance() {
     } catch (e) { /* balance refreshes on the next load */ }
 }
 
+// A claim can be turned away for a moment: the phone clock may be a second or two ahead of the server, or the
+// server may hiccup. Those are retried quietly instead of showing an error and making people tap again.
+const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+const retryable = (e) => !e.status || e.status >= 500 || e.status === 429 || /hasn.t finished/i.test(e.message || '');
+async function claimWithRetry(sessionId) {
+    let last;
+    for (let i = 0; i < 5; i++) {
+        try { return await req('/api/xera/mining/claim', { method: 'POST', body: JSON.stringify({ session_id: sessionId }) }); }
+        catch (e) { last = e; if (!retryable(e)) throw e; await wait(900 + i * 500); }
+    }
+    throw last;
+}
+
+let tapBusy = false;
 async function startOrClaim(btn, errEl) {
     if (!askSignIn('start mining')) return;
+    if (tapBusy) return;                 // extra taps while one is running are ignored
+    tapBusy = true;
     errEl.textContent = '';
-    btn.disabled = true;
+    const both = [$('miningAction'), $('miningActionDash')];
+    both.forEach((b) => { b.disabled = true; });
     try {
         if (!mining) {
             // Agreement first (if the server requires it), then the real start call.
@@ -537,17 +567,26 @@ async function startOrClaim(btn, errEl) {
             mining = d.mining;
             refreshBalance(); // a bonus may have been credited
         } else {
-            await req('/api/xera/mining/claim', { method: 'POST', body: JSON.stringify({ session_id: mining.id }) });
+            both.forEach((b) => { b.textContent = 'Claiming\u2026'; });
+            const c = await claimWithRetry(mining.id);
             mining = null;
-            await load();
+            if (c && c.new_balance != null) { $('balance').textContent = fmt(c.new_balance); $('balanceWallet').textContent = fmt(c.new_balance); }
+            // Straight into the next session: no second tap and no waiting for a full reload.
+            try {
+                both.forEach((b) => { b.textContent = 'Starting\u2026'; });
+                const d = await startMiningWithOnboarding(req);
+                if (d) mining = d.mining;
+            } catch (e2) { errEl.textContent = `Claimed. ${e2.message || 'Tap Start mining to begin again.'}`; }
+            load().catch(() => {});      // refresh everything else in the background
         }
         renderMining();
     } catch (e) {
         errEl.textContent = e.message;
     } finally {
+        tapBusy = false;
         if (!(mining && new Date(mining.expires_at) > Date.now())) {
-            $('miningAction').disabled = false;
-            $('miningActionDash').disabled = false;
+            both.forEach((b) => { b.disabled = false; });
+            renderMining();
         }
     }
 }

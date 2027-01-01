@@ -2,12 +2,13 @@
 // Loaded from pwa.js (every Hub page) and the Hub dashboard. Does nothing when signed out.
 import { XERA_API } from './xera-public.js'
 import { getToken, isLoggedIn, onAuthChange } from './evos-session.js'
+import { chatCounts } from './chat-unread.js'
 
 const MUTE_KEY = 'evoxera_notify_mute'
 const SEEN_KEY = 'evoxera_notify_seen'
 const POS_KEY = 'evoxera_notify_pos'
 const API = `${XERA_API}/api/xera/notify`
-let state = { items: [], unread: 0, open: false, push: false, key: '' }
+let state = { items: [], unread: 0, chat: 0, open: false, push: false, key: '' }
 let root = null, timer = null, audioCtx = null
 
 const store = {
@@ -86,12 +87,13 @@ function css() {
 
 function render() {
   if (!root) return
-  const list = state.items.length
+  const chatLine = state.chat ? `<a class="i u" href="/hub/chat.html"><div>💬</div><div><b>${state.chat} new in your chats</b><span>Updates, General and Friends</span></div></a>` : ''
+  const list = chatLine + (state.items.length
     ? state.items.map((n) => `<a class="i ${n.read_at ? '' : 'u'}" href="${esc(n.url)}"><div>${ICON[n.kind] || '🔔'}</div><div><b>${esc(n.title)}</b><span>${esc(n.body)}</span></div><em>${ago(n.created_at)}</em><button class="x" type="button" data-del="${Number(n.id)}" aria-label="Delete notification" title="Delete">✕</button></a>`).join('')
-    : '<div class="e">Nothing yet. Order, claim and mining alerts will show here.</div>'
+    : '<div class="e">Nothing yet. Order, claim and mining alerts will show here.</div>')
   const canPush = 'Notification' in window && 'serviceWorker' in navigator && 'PushManager' in window && state.key
   const needAllow = canPush && Notification.permission !== 'granted'
-  root.innerHTML = `<button class="b" aria-label="Notifications">🔔${state.unread ? `<span class="n">${state.unread > 9 ? '9+' : state.unread}</span>` : ''}</button>
+  root.innerHTML = `<button class="b" aria-label="Notifications">🔔${(state.unread + state.chat) ? `<span class="n">${(state.unread + state.chat) > 9 ? '9+' : (state.unread + state.chat)}</span>` : ''}</button>
   ${state.open ? `<div class="p"><div class="h">Evoxera Technology <small>${muted() ? 'Sound off' : 'Sound on'}</small></div>
     <div class="a">${needAllow ? '<button class="go" data-a="allow">Turn on alerts</button>' : ''}<button data-a="mute">${muted() ? '🔇 Sound off' : '🔊 Sound on'}</button>${state.items.length ? '<button data-a="clear">🗑 Clear all</button>' : ''}</div>${list}</div>` : ''}`
   root.querySelector('.b').onclick = toggle
@@ -152,7 +154,9 @@ async function refresh(first = false) {
     if (!first && newest > seen && r.unread > 0) { chime(); toast(r.items.find((x) => x.id > seen && !x.read_at)) }
     if (newest > seen) store.set(SEEN_KEY, String(newest))
     state.items = r.items; state.unread = r.unread
+    try { const c = await chatCounts({ updates: false }); state.chat = c.general + c.friends } catch (_e) { state.chat = 0 }
     render()
+    try { window.dispatchEvent(new Event('evos-bell-count')) } catch (_e) { /* ignore */ }
   } catch (_e) { /* offline: try again next tick */ }
 }
 

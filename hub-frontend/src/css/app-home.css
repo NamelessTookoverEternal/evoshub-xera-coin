@@ -62,6 +62,17 @@ a{color:inherit;text-decoration:none}
 .ah-row-time{font-size:11.5px;color:var(--dim);margin:2px 0 0}
 .ah-row-amt{font-size:14px;font-weight:700;white-space:nowrap}
 .ah-row-amt.pos{color:var(--ok)}
+.ah-seg{display:flex;gap:4px;padding:4px;margin:0 0 10px;border-radius:999px;border:1px solid var(--line);background:var(--surface)}
+.ah-seg button{flex:1;margin:0;padding:8px 10px;border:0;border-radius:999px;background:transparent;color:var(--dim);font:inherit;font-size:13px;font-weight:600;cursor:pointer;transition:background .15s,color .15s}
+.ah-seg button[aria-selected="true"]{background:var(--accent);color:#fff}
+.ah-seg button:focus-visible{outline:2px solid var(--blue-light,#5FE3FF);outline-offset:2px}
+.ah-row-main{min-width:0}
+.ah-led-ids{display:flex;flex-wrap:wrap;align-items:center;gap:2px 7px;font-variant-numeric:tabular-nums;letter-spacing:.02em}
+.ah-led-ids i{font-style:normal;color:var(--dim)}
+.ah-row-amt small{display:block;margin-top:1px;font-size:10.5px;font-weight:500;color:var(--dim);text-align:right}
+.ah-sr{position:absolute;width:1px;height:1px;margin:-1px;padding:0;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}
+.ah-more{display:block;padding:12px 0 8px;border-top:1px solid var(--line);color:var(--accent);font-size:13px;font-weight:600;text-align:center}
+.ah-more[hidden]{display:none}
 .ah-empty{margin:0;padding:14px 0;color:var(--dim);font-size:13.5px}
 .ah-empty a{color:var(--accent);font-weight:600}
 
@@ -88,8 +99,9 @@ a{color:inherit;text-decoration:none}
   .ah--home{max-width:780px;padding-left:28px;padding-right:28px}
   .ah--home .ah-main{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));column-gap:20px;align-items:start}
   .ah--home .ah-greet,.ah--home .ah-title,.ah--home .ah-grid,.ah--home .ah-activity,.ah--home .ah-links,.ah--home .ah-copy{grid-column:1/-1}
-  .ah--home .ah-xera,.ah--home .ah-updates{margin:0 0 28px;align-self:stretch}
-  .ah--home .ah-grid{grid-template-columns:repeat(6,minmax(0,1fr));gap:22px 10px}
+  .ah--home .ah-xera,.ah--home .ah-updates,.ah--home .ah-chatcard{margin:0 0 28px;align-self:stretch}
+  .ah--home #ecoScope{grid-column:1/-1;min-width:0}
+  .ah--home .ah-grid{grid-template-columns:repeat(4,minmax(0,1fr));gap:28px 20px}
   .ah--home .ah-tile{width:76px;height:76px;border-radius:22px}
   .ah--home .ah-bar{width:min(560px,calc(100% - 48px))}
 }
@@ -100,6 +112,7 @@ a{color:inherit;text-decoration:none}
   .ah--home .ah-tile{width:88px;height:88px;border-radius:25px}
   .ah--home .ah-tile svg{width:36px;height:36px}
   .ah--home .ah-app{max-width:128px}
+  .ah--home .ah-grid{grid-template-columns:repeat(8,minmax(0,1fr));gap:32px 24px}
   .ah--home .ah-app-name{font-size:13.5px}
   .ah--home .ah-bar{width:min(520px,calc(100% - 48px))}
 }
@@ -113,3 +126,40 @@ a{color:inherit;text-decoration:none}
 .ah-invite-tx small{font-size:12.5px;color:var(--dim)}
 .ah-invite-chev{font-size:22px;color:var(--dim)}
 @media(min-width:900px){.ah--home .ah-invite{grid-column:1/-1}}
+
+/* Ecosystem folders */
+button.ah-app{background:none;border:0;padding:0;font:inherit;color:inherit;cursor:pointer}
+.ah-tile .ah-fold{position:absolute;inset:7px;display:grid;grid-template-columns:1fr 1fr;gap:4px;align-content:center}
+.ah-fold i{position:relative;display:block;aspect-ratio:1;border-radius:7px;overflow:hidden;background:rgba(255,255,255,.22)}
+.ah-fold img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
+.ah-sheet{position:fixed;inset:0;z-index:60;display:flex;align-items:flex-end;justify-content:center}
+.ah-sheet-scrim{position:absolute;inset:0;background:rgba(3,5,12,.6);animation:ahFade .18s ease}
+.ah-sheet-panel{position:relative;width:100%;max-width:520px;background:var(--surface-2);border:1px solid var(--line);border-bottom:0;border-radius:24px 24px 0 0;padding:10px 18px calc(26px + env(safe-area-inset-bottom));animation:ahUp .22s ease}
+.ah-sheet-grab{display:block;width:38px;height:4px;border-radius:4px;background:var(--line);margin:0 auto 14px}
+.ah-sheet-panel h3{margin:0 0 18px;font-family:var(--display);font-size:17px;font-weight:600}
+.ah-sheet-grid{margin-bottom:6px}
+@keyframes ahFade{from{opacity:0}}
+@keyframes ahUp{from{transform:translateY(40px);opacity:0}}
+@media (min-width:760px){.ah-sheet{align-items:center}.ah-sheet-panel{border-bottom:1px solid var(--line);border-radius:24px}}
+@media (prefers-reduced-motion:reduce){.ah-sheet-scrim,.ah-sheet-panel{animation:none}}
+.ah-fold i:only-child{grid-column:1/-1;width:62%;justify-self:center}
+.ah-fold i{display:flex;align-items:center;justify-content:center;color:#fff}.ah-fold i svg{width:55%;height:55%}
+.ah-fold i:nth-child(3):last-child{grid-column:1/-1;width:48%;justify-self:center}
+
+.ah-soon{display:block;margin-top:2px;font-size:10.5px;color:var(--dim);letter-spacing:.02em}
+.ah-note{grid-column:1/-1;margin:0 0 6px;font-size:13.5px;line-height:1.5;color:var(--dim);text-align:left}
+.ah-note b{color:inherit;font-weight:600}
+.ah-tile--plus{background:transparent!important;border:2px dashed var(--c);color:var(--c)}
+.ah-app--soon{opacity:.6}
+
+.ah-sheet-grid .dev-form{grid-column:1/-1;display:grid;gap:12px;width:100%;text-align:left}
+.dev-form label{display:grid;gap:5px;font-size:13px;color:var(--dim)}
+.dev-form input:not([type=checkbox]),.dev-form textarea{font:inherit;font-size:16px;color:inherit;background:var(--surface,rgba(255,255,255,.04));border:1px solid var(--line);border-radius:12px;padding:11px 12px;width:100%;box-sizing:border-box}
+.dev-form input:focus-visible,.dev-form textarea:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
+.dev-form fieldset{border:1px solid var(--line);border-radius:12px;padding:10px 12px;margin:0;display:grid;gap:8px}
+.dev-form legend{font-size:13px;color:var(--dim);padding:0 4px}
+.dev-form .dev-check{display:flex;align-items:center;gap:10px;font-size:14px;color:inherit}
+.dev-send{font:inherit;font-weight:600;padding:13px;border-radius:14px;border:0;background:var(--accent);color:#fff;cursor:pointer}
+.dev-send:disabled{opacity:.6}
+.dev-msg{margin:0;min-height:1.2em;font-size:13px;color:#f59f00}
+.dev-fine{margin:0;font-size:12px;color:var(--dim)}

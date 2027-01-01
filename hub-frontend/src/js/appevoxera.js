@@ -10,7 +10,8 @@ import { apiFetch as api } from './hub-api.js'
 import { requireAuthFor } from './guest-access.js'
 import { fetchPublicJson } from './xera-public.js'
 import { resolveEcosystemLink, makeEcosystemDeduper } from './internal-links.js'
-import { fetchUpdates, getSeen, startAutoRefresh, ago as updatesAgo } from './updates-core.js'
+import { startAutoRefresh } from './updates-core.js'
+import { chatCounts } from './chat-unread.js'
 
 initInstallButton(document.getElementById('install-btn'), { alwaysShow: true })
 
@@ -195,42 +196,29 @@ document.addEventListener('visibilitychange', () => { if (!document.hidden) { if
 loadXera()
 setView(view)
 
-// ---- Updates card: newest announcement + unread count (read-only, public, no sign-in needed) ----
-async function loadUpdatesCard({ quiet = false } = {}) {
-  const row = $('updatesRow')
+// ---- Chats: one card on the home. Tap it and a pop-up lists Updates, General, Friends chat room and More, each with a new count ----
+const setN = (id, n) => { const e = $(id); if (!e) return; e.textContent = n > 99 ? '99+' : String(n); e.hidden = !n }
+async function loadChatsCard({ quiet = false } = {}) {
   try {
-    const { updates, hasMore } = await fetchUpdates({ limit: 10 })
-    if (!updates.length) { row.innerHTML = '<p class="ah-updates-empty">No updates yet.</p>'; return }
-    const seen = getSeen()
-    const fresh = updates.filter((u) => u.id > seen).length
-    if (fresh) {
-      $('updatesCount').textContent = `${fresh >= 10 && hasMore ? '10+' : fresh} new`
-      $('updatesCount').hidden = false
-      $('updatesCard').classList.add('has-new')
-    } else {
-      $('updatesCount').hidden = true
-      $('updatesCard').classList.remove('has-new')
-    }
-    const top = updates[0]
-    row.textContent = ''
-    if (top.images && top.images[0]) {
-      const t = document.createElement('img'); t.className = 'ah-updates-thumb'; t.src = top.images[0].url; t.alt = ''; t.loading = 'lazy'; t.width = 54; t.height = 54
-      t.addEventListener('error', () => t.remove(), { once: true })
-      row.appendChild(t)
-    }
-    const box = document.createElement('div'); box.style.minWidth = '0'
-    const txt = document.createElement('p'); txt.className = 'ah-updates-text'
-    txt.textContent = top.body || (top.images && top.images.length > 1 ? `${top.images.length} new images` : 'New image')   // textContent only
-    const tm = document.createElement('p'); tm.className = 'ah-updates-time'; tm.textContent = updatesAgo(top.created_at)
-    box.append(txt, tm)
-    row.appendChild(box)
-  } catch (e) {
-    // On a background refresh keep whatever is already showing; only the first load shows the fallback text.
-    if (!quiet) row.innerHTML = '<p class="ah-updates-empty">Tap to see the latest updates.</p>'
-  }
+    const c = await chatCounts()
+    const bell = Number((document.querySelector('#evxBell .n') || {}).textContent) || 0
+    const total = c.updates + c.general + c.friends
+    $('chatsCount').textContent = `${total} new`; $('chatsCount').hidden = !total
+    $('chatsCard').classList.toggle('has-new', total > 0)
+    setN('chUpdatesN', c.updates); setN('chGeneralN', c.general); setN('chFriendsN', c.friends)
+    if (c.preview) $('chUpdatesSub').textContent = (c.preview.body || 'New image').slice(0, 70)
+  } catch (e) { /* the card still opens the pop-up */ }
 }
-loadUpdatesCard()
-startAutoRefresh(() => loadUpdatesCard({ quiet: true }))   // every 5 minutes while the app is open
+const chatsBack = $('chatsBack')
+const openChats = () => { chatsBack.hidden = false; $('chatsClose').focus(); loadChatsCard({ quiet: true }) }
+const closeChats = () => { chatsBack.hidden = true; $('chatsCard').focus() }
+$('chatsCard').addEventListener('click', openChats)
+$('chatsClose').addEventListener('click', closeChats)
+chatsBack.addEventListener('click', (e) => { if (e.target === chatsBack) closeChats() })
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !chatsBack.hidden) closeChats() })
+loadChatsCard()
+startAutoRefresh(() => loadChatsCard({ quiet: true }))   // every 5 minutes while the app is open
+window.addEventListener('evos-bell-count', () => loadChatsCard({ quiet: true }))
 
 // ---- Admin shortcut: only for an active admin agent. This just shows a button; every admin page still needs the admin login. ----
 async function initAdminStrip() {

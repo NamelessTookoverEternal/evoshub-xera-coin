@@ -133,3 +133,28 @@ def test_report_and_admin_and_freeze():
     db.t["chat_rooms"][0]["frozen"] = True
     with pytest.raises(hc.ChatError) as e: hc.post(db, 3, "general", "hi")
     assert e.value.status == 423
+
+
+def test_unread_counts_only_my_rooms_and_others_messages():
+    db = world()
+    hc.post(db, 2, "friends:1", "a"); back(db, 2); hc.post(db, 2, "friends:1", "b"); hc.post(db, 3, "general", "g")
+    hc.post(db, 1, "friends:1", "mine")
+    out = hc.unread(db, 1, {"friends:1": 0, "general": 0, "friends:99": 0})
+    assert {k: v["n"] for k, v in out.items()} == {"friends:1": 2, "general": 1}     # own message not counted, other rooms ignored
+    assert out["friends:1"]["latest"] == 4
+    assert hc.unread(db, 1, {"friends:1": 3}) == {"friends:1": {"n": 0, "latest": 4}}
+
+
+def test_nudge_rules():
+    db = world()
+    with pytest.raises(hc.ChatError): hc.nudge(db, 1, 1)
+    with pytest.raises(hc.ChatError) as e: hc.nudge(db, 1, 4)                     # not a friend of 1
+    assert e.value.status == 403
+    hc.nudge(db, 1, 2)
+    with pytest.raises(hc.ChatError) as e: hc.nudge(db, 1, 2)                     # once per 3 days
+    assert e.value.status == 429
+    hc.set_nudges(db, 3, False)
+    with pytest.raises(hc.ChatError) as e: hc.nudge(db, 1, 3)
+    assert e.value.status == 409
+    hc.set_nudges(db, 3, True); hc.nudge(db, 1, 3)
+    with pytest.raises(hc.ChatError): hc.nudge(db, 2, 1)                          # a friend cannot nudge the referrer

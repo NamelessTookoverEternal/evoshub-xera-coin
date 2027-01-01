@@ -38,16 +38,40 @@ function draw() {
         try { await navigator.clipboard.writeText(d.link); e.target.textContent = 'Copied \u2713'; } catch (x) { e.target.textContent = d.link; }
         setTimeout(() => { e.target.textContent = 'Copy link'; }, 2000);
     });
+    const chat = document.getElementById('hfChat');
+    if (chat) {
+        chat.innerHTML = d.friends.length
+            ? `<div class="hp-sub">Friends group chat</div><div style="font-weight:700;margin:2px 0 8px">You and ${d.friends.length} friend${d.friends.length === 1 ? '' : 's'}</div><div class="hf-btns"><a class="hp-pill" href="/hub/chat.html#friends">Open group chat</a></div>
+               <label class="hp-sub" style="display:flex;gap:8px;align-items:center;margin-top:10px"><input type="checkbox" id="hfNudgeOn" ${d.nudges_on === false ? '' : 'checked'}/> Let friends nudge me when I am quiet</label>`
+            : '<div class="hp-sub">Friends group chat</div><p class="hp-note" style="margin:6px 0 0">It opens as soon as your first friend joins.</p>';
+        const sw = document.getElementById('hfNudgeOn');
+        if (sw) sw.addEventListener('change', () => apiFetch('/api/hub/chat/nudge-settings', { method: 'POST', body: JSON.stringify({ allow: sw.checked }) }).catch(() => {}));
+    }
     document.getElementById('hfTitle').textContent = `My friends \u00b7 ${d.friends.length} joined`;
     const list = document.getElementById('hfList');
     list.innerHTML = d.friends.length ? d.friends.map((f) => {
         const sub = f.state === 'claimed' ? `Claimed: ${esc(f.prize || '')}` : f.state === 'claimable' ? 'Made a first order' : 'Joined \u00b7 waiting for a first order';
         const btn = f.state === 'claimable' ? `<button type="button" class="hp-pill" data-claim="${f.friend_id}">Claim</button>`
             : f.state === 'claimed' ? '<span class="hp-ok">\u2714 Claimed</span>' : '<span class="hp-pill hf-ghost">Waiting</span>';
-        return `<div class="hf-row"><div><div class="hf-name">${esc(f.name)}</div><div class="hp-sub">${sub}</div></div>${btn}</div>`;
+        const quiet = Number(f.quiet_days || 0);
+        const nudge = quiet >= 3 && d.nudge_ok !== false
+            ? (f.can_nudge ? `<button type="button" class="hp-pill hf-ghost" data-nudge="${f.friend_id}">\u{1F44B} Nudge</button>` : `<span class="hp-sub">${f.nudged ? 'Nudged' : ''}</span>`) : '';
+        const act = quiet >= 3 ? `<span class="hp-sub">quiet ${quiet} days</span>` : '<span class="hp-sub" style="color:#3ddc97">active</span>';
+        return `<div class="hf-row"><div><div class="hf-name">${esc(f.name)}</div><div class="hp-sub">${sub}</div><div>${act}</div></div><div class="hf-btns" style="justify-content:flex-end">${nudge}${btn}</div></div>`;
     }).join('') : '<p class="hp-note" style="margin:10px 0">Nobody yet. Share your link and friends who join and place a first paid order will show up here.</p>';
+    list.querySelectorAll('[data-nudge]').forEach((b) => b.addEventListener('click', () => nudge(Number(b.dataset.nudge), b)));
     list.querySelectorAll('[data-claim]').forEach((b) => b.addEventListener('click', () => claim(Number(b.dataset.claim), b)));
     document.getElementById('hfNote').textContent = `A friend counts once, after their first paid order of GH\u20b5${d.min_order_cedi} or more. ${d.enabled ? '' : 'Rewards are paused right now.'}`;
+}
+
+async function nudge(friendId, btn) {
+    btn.disabled = true; btn.textContent = '\u2026';
+    let res;
+    try { res = await apiFetch('/api/hub/chat/nudge', { method: 'POST', body: JSON.stringify({ friend_id: friendId }) }); }
+    catch (e) { res = { detail: 'Network problem. Please try again.' }; }
+    if (res && res.status === 'ok') { btn.textContent = 'Nudged \u2713'; return; }
+    btn.disabled = false; btn.textContent = '\u{1F44B} Nudge';
+    alert((res && res.detail) || 'Could not send the nudge.');
 }
 
 async function claim(friendId, btn) {

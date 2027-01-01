@@ -75,15 +75,23 @@
         <span class="ah-xera-chev" aria-hidden="true">&rsaquo;</span>
       </a>
 
-      <!-- Admin announcements: latest post preview; the full feed lives at /updates. Public, read-only. -->
-      <a class="ah-updates" id="updatesCard" href="/hub/chat.html#updates" aria-label="Open updates">
-        <div class="ah-updates-head">
-          <span class="ah-updates-title">Updates</span>
-          <span class="ah-updates-count" id="updatesCount" hidden></span>
-          <span class="ah-updates-all">See all &rsaquo;</span>
+      <!-- Chats: one rectangular card. Tap it and a pop-up opens with Updates, General, Friends chat room and More. -->
+      <button type="button" class="ah-chatcard" id="chatsCard" aria-haspopup="dialog" aria-controls="chatsSheet">
+        <span class="ah-chatcard-ic" aria-hidden="true">&#128172;</span>
+        <span class="ah-chatcard-tx"><b>Chats</b><small>Updates &middot; General &middot; Friends &middot; More</small></span>
+        <span class="ah-updates-count" id="chatsCount" hidden></span>
+        <span class="ah-chatcard-chev" aria-hidden="true">&rsaquo;</span>
+      </button>
+      <div class="ah-cs-back" id="chatsBack" hidden>
+        <div class="ah-cs" id="chatsSheet" role="dialog" aria-modal="true" aria-label="Chats">
+          <div class="ah-cs-grab" aria-hidden="true"></div>
+          <div class="ah-cs-head"><b>Chats</b><button type="button" class="ah-cs-x" id="chatsClose" aria-label="Close">&#10005;</button></div>
+          <a class="ah-chat-row" href="/hub/chat.html#updates"><span class="ah-chat-ic">&#128227;</span><span class="ah-chat-tx"><b>Updates</b><small id="chUpdatesSub">Announcements from EVOXERA</small></span><em id="chUpdatesN" hidden></em></a>
+          <a class="ah-chat-row" href="/hub/chat.html#general"><span class="ah-chat-ic">&#128172;</span><span class="ah-chat-tx"><b>General</b><small>Everyone in EVOXERA</small></span><em id="chGeneralN" hidden></em></a>
+          <a class="ah-chat-row" href="/hub/chat.html#friends"><span class="ah-chat-ic">&#128101;</span><span class="ah-chat-tx"><b>Friends chat room</b><small>You and the friends you invited</small></span><em id="chFriendsN" hidden></em></a>
+          <a class="ah-chat-row ah-chat-soon" href="/hub/chat.html#more"><span class="ah-chat-ic">&#10133;</span><span class="ah-chat-tx"><b>More</b><small>Traders, Agents and Developers rooms are coming</small></span></a>
         </div>
-        <div class="ah-updates-row" id="updatesRow"><p class="ah-updates-empty">Loading&hellip;</p></div>
-      </a>
+      </div>
 
       <h2 class="ah-title" id="ecosystem">Ecosystem</h2>
       <div id="ecoScope">
@@ -100,7 +108,7 @@
       <div class="ah-sheet" id="folderSheet" hidden>
         <div class="ah-sheet-scrim" data-close></div>
         <div class="ah-sheet-panel" role="dialog" aria-modal="true" aria-labelledby="folderTitle">
-          <span class="ah-sheet-grab" aria-hidden="true"></span>
+          <span class="ah-cs-grab" aria-hidden="true"></span>
           <h3 id="folderTitle"></h3>
           <div class="ah-grid ah-sheet-grid" id="folderBody"></div>
         </div>

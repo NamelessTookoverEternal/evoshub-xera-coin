@@ -3,6 +3,7 @@ import { initTheme } from './hub-theme.js';
 import { mountHubShell } from './hub-shell.js';
 import { apiFetch } from './hub-api.js';
 import { isLoggedIn } from './evos-session.js';
+import { markSeen } from './chat-unread.js';
 import { fetchUpdates, getSeen, setSeen, renderPost } from './updates-core.js';
 
 initTheme();
@@ -90,6 +91,7 @@ async function poll(first) {
     const list = $('hcList'); const stick = first || list.scrollHeight - list.scrollTop - list.clientHeight < 80;
     if (first && !d.messages.length) list.append(el('p', 'hp-note', 'No messages yet. Say hello.'));
     d.messages.forEach((m) => { if (m.id > S.last) { list.querySelector('.hp-note')?.remove(); list.append(bubble(m, d.room)); S.last = m.id; } });
+    if (S.last) markSeen(id, S.last);
     if (stick) list.scrollTop = list.scrollHeight;
 }
 
