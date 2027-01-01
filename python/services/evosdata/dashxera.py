@@ -50,6 +50,9 @@ from pydantic import BaseModel, Field
 
 from services.evosdata.admin_auth import AdminTokenInvalid, require_active_admin
 
+from services.evosdata import datamart_stock
+from services.evosdata.dispatch_safety import hold_if_unknown, is_unconfirmed
+
 logger = logging.getLogger("dashxera")
 
 # ============================================================================
@@ -1392,6 +1395,11 @@ def _undispatched_truth(since_iso: str) -> dict:
             age = now - (_parse_dt(o.get("created_at")) or now)
             if age >= grace:
                 candidates.append(o)
+    # Held orders (sent, no answer) still need a person, so they stay in the count.
+    candidates += _page_all(lambda: _db().table("orders")
+                            .select("id, created_at, status, price, base_price, agent_price, agent_id, paystack_ref, datamart_ref")
+                            .like("datamart_ref", "UNCONFIRMED-%").gte("created_at", since_iso)
+                            .eq("status", "processing"))
     states = _check_failed_payments(failed)
     unpaid, unknown = [], []
     for o in failed:
@@ -1453,6 +1461,8 @@ def _is_eligible(order: dict, payment_state: Optional[str] = None) -> tuple:
     """
     status = str(order.get("status") or "").lower()
 
+    if is_unconfirmed(order.get("datamart_ref")):
+        return False, "Sent, but the provider never answered: link its reference or mark it not received"
     if order.get("datamart_ref"):
         return False, f"Already dispatched ({order['datamart_ref']})"
     if status in STATUS_SUCCESS:
@@ -1486,7 +1496,7 @@ def dashxera_undispatched(
 
     result = (
         _db().table("orders").select(ORDER_COLUMNS, count="exact")
-        .is_("datamart_ref", None)
+        .or_("datamart_ref.is.null,datamart_ref.like.UNCONFIRMED-*")
         .gte("created_at", since_iso)
         .in_("status", list(STATUS_IN_FLIGHT + STATUS_FAILED + STATUS_AWAITING))
         .order("created_at", desc=True)
@@ -1515,8 +1525,10 @@ def dashxera_undispatched(
         v = _verdict(row["payment_state"])
         status = str(row.get("status") or "").lower()
         # What this row really is, in plain words for the dashboard
+        row["unconfirmed"] = is_unconfirmed(row.get("datamart_ref"))
         row["flag"] = (
-            "dispatched" if row.get("datamart_ref")
+            "unconfirmed" if row["unconfirmed"]
+            else "dispatched" if row.get("datamart_ref")
             else "awaiting_payment" if status in STATUS_AWAITING
             else "failed_unpaid" if status in STATUS_FAILED and v == "unpaid"
             else "payment_unverified" if status in STATUS_FAILED and v == "unknown"
@@ -1607,7 +1619,7 @@ def _dispatch(order: dict, provider: str) -> dict:
         if provider == "DATAMART":
             api_key = _from_main("DATAMART_API_KEY") or os.getenv("DATAMART_API_KEY", "")
             base = _from_main("DATAMART_BASE", "https://api.datamartgh.shop/api/developer")
-            res = requests.post(
+            res = datamart_stock.purchase_post(
                 f"{base}/purchase",
                 headers={"X-API-Key": api_key},
                 json={
@@ -1792,6 +1804,17 @@ def _reprocess_one(order_id: int, payload: ReprocessRequest, actor: str) -> dict
 
         if not result.get("ok"):
             error = result.get("error") or "Provider rejected the order"
+            if hold_if_unknown(db, order_id, provider, error):
+                db.table("orders").update({
+                    "reprocess_count": int(order.get("reprocess_count") or 0) + 1,
+                    "reprocessed_at": utc_now().isoformat(),
+                }).eq("id", order_id).execute()
+                reason = (f"No answer from {provider}. It may have the order, so it is now processing and "
+                          "will not be sent again. Check the provider, then link the reference.")
+                _audit("reprocess", outcome="unconfirmed", detail=error, actor=actor,
+                       order_id=order_id, reference=reference, provider=provider,
+                       previous_status=previous_status, new_status="processing")
+                return {"order_id": order_id, "outcome": "unconfirmed", "reason": reason, "provider": provider}
             db.table("orders").update({
                 "last_error": error[:500],
                 "reprocess_count": int(order.get("reprocess_count") or 0) + 1,
@@ -1910,6 +1933,75 @@ def dashxera_reprocess_bulk(
         tally[row["outcome"]] += 1
 
     return {"status": True, "summary": dict(tally), "results": results}
+
+
+class ResolveOrderRequest(BaseModel):
+    provider_ref: Optional[str] = Field(None, max_length=80)   # empty = the provider never received it
+    provider: str = Field("DATAMART", max_length=40)
+
+
+@router.post("/resolve-order/{order_id}")
+def dashxera_resolve_order(
+    order_id: int,
+    payload: ResolveOrderRequest,
+    actor: str = Depends(require_dashxera_admin),
+    request: Request = None,
+):
+    """Owner only. Link the provider's reference to an order it received but we never recorded, or release a
+    held order the provider never got. Never sends anything to a provider."""
+    if request is not None:
+        from xera import central_authz as authz
+        if not authz.is_owner(authz.admin_id(request.headers.get("Authorization", ""))):
+            raise HTTPException(403, "Only the owner can do this")
+
+    db = _db()
+    found = db.table("orders").select("*").eq("id", order_id).limit(1).execute()
+    if not found.data:
+        raise HTTPException(404, "Order not found")
+    order = found.data[0]
+    current = order.get("datamart_ref")
+    status = str(order.get("status") or "").lower()
+    if (current and not is_unconfirmed(current)) or status not in STATUS_IN_FLIGHT + STATUS_FAILED:
+        raise HTTPException(400, "This order does not need resolving")
+
+    ref = (payload.provider_ref or "").strip()
+    reference = order.get("paystack_ref")
+    if not ref:
+        if not is_unconfirmed(current):
+            raise HTTPException(400, "Enter the provider reference")
+        changes = {"status": "paid", "datamart_ref": None, "datamart_order_id": None,
+                   "dispatch_provider": None, "last_error": None}
+    else:
+        provider = payload.provider.strip().upper()
+        if provider not in PROVIDER_NAMES or is_unconfirmed(ref):
+            raise HTTPException(400, "Unknown provider or reference")
+        if db.table("orders").select("id").eq("datamart_ref", ref).limit(1).execute().data:
+            raise HTTPException(400, "That reference is already linked to another order")
+        if status in STATUS_FAILED and _verdict(_checked_payment_state(reference) if not _is_wallet_ref(reference)
+                                                else "wallet_debited") != "paid":
+            raise HTTPException(400, "Payment is not confirmed for this order")
+        changes = {"status": "processing", "datamart_ref": ref, "datamart_order_id": None,
+                   "dispatch_provider": provider, "last_error": None}
+
+    db.table("orders").update(changes).eq("id", order_id).execute()
+
+    if ref:
+        profit_fn = _from_main("process_agent_profit")
+        if profit_fn and order.get("agent_id") and reference:
+            try:
+                profit_fn(order_id, reference)
+            except Exception as exc:
+                logger.warning("DASHXERA: agent profit for order %s failed: %s", order_id, exc)
+
+    _audit("resolve_order", outcome="success", detail="reference linked" if ref else "provider never received it",
+           actor=actor, order_id=order_id, reference=reference, provider=changes["dispatch_provider"],
+           previous_status=order.get("status"), new_status=changes["status"], provider_ref=ref or None)
+
+    new_status = changes["status"]
+    sync = _from_main("sync_order_status")
+    if ref and sync:
+        new_status = sync({**order, **changes}) or new_status
+    return {"status": True, "order_id": order_id, "new_status": new_status}
 
 
 @router.get("/audit")

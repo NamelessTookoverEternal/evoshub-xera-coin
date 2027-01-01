@@ -391,6 +391,30 @@ export default function DashXera() {
     }
   };
 
+  const resolveOrder = async (o, received) => {
+    let providerRef = "";
+    const provider = providerChoice[o.id] || (o.unconfirmed && o.dispatch_provider) || "DATAMART";
+    if (received) {
+      providerRef = (window.prompt(`Order ${o.id}: paste the ${provider} order reference`) || "").trim();
+      if (!providerRef) return;
+    } else if (!window.confirm(`Order ${o.id}: you checked ${provider} and it never received this order?`)) {
+      return;
+    }
+    setBusyIds((prev) => [...prev, o.id]);
+    try {
+      const res = await call(`/admin/dashxera/resolve-order/${o.id}`, {
+        method: "POST",
+        body: JSON.stringify({ provider_ref: providerRef || null, provider }),
+      });
+      flash(`Order ${o.id} is now ${res.new_status}`);
+      await load(true);
+    } catch (err) {
+      flash(err.message, "warn");
+    } finally {
+      setBusyIds((prev) => prev.filter((id) => id !== o.id));
+    }
+  };
+
   const reprocessSelected = async () => {
     if (!selected.length) return;
     setBusyIds((prev) => [...prev, ...selected]);
@@ -967,6 +991,23 @@ export default function DashXera() {
                                   <button style={styles.rowBtn(busy)} disabled={busy}
                                           onClick={() => reprocess(o.id)}>
                                     {busy ? "Sending…" : "Reprocess"}
+                                  </button>
+                                  <button style={styles.rowBtn(busy)} disabled={busy}
+                                          title="The provider already has this order: record its reference without sending again"
+                                          onClick={() => resolveOrder(o, true)}>
+                                    Link ref
+                                  </button>
+                                </div>
+                              ) : o.unconfirmed ? (
+                                <div style={styles.reprocessCell}>
+                                  <span style={styles.dim}>{o.eligibility_reason}</span>
+                                  <button style={styles.rowBtn(busy)} disabled={busy}
+                                          onClick={() => resolveOrder(o, true)}>
+                                    Link ref
+                                  </button>
+                                  <button style={styles.rowBtn(busy)} disabled={busy}
+                                          onClick={() => resolveOrder(o, false)}>
+                                    Not received
                                   </button>
                                 </div>
                               ) : (

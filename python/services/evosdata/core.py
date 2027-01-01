@@ -44,6 +44,7 @@ import threading
 from utils.rate_limit import limiter          # the Hub's single shared limiter
 from services.evosdata.db import get_supabase
 from services.evosdata import datamart_stock
+from services.evosdata.dispatch_safety import hold_if_unknown, is_unconfirmed
 from services.evosdata import xera_discount
 from services.evosdata import pricing as pay_pricing
 from services.evosdata.wallet_ops import adjust_agent_wallet as _adjust_agent_wallet, InsufficientWallet
@@ -1349,6 +1350,16 @@ def get_provider_chain(network: str):
         return []
 
 
+def provider_of(order: dict):
+    """The provider this order was sent to: the recorded one, else its tier in the network's chain."""
+    if order.get("dispatch_provider"):
+        return order["dispatch_provider"]
+    chain = get_provider_chain(order["network"])
+    if chain:
+        return chain[min(max(int(order.get("provider_priority") or 1) - 1, 0), len(chain) - 1)]
+    return get_provider(order["network"])
+
+
 def handle_provider_failure(order: dict, chain: list, current_idx: int, provider: str, reason):
     """
     Called whenever a provider rejects an order during the retry job.
@@ -1359,6 +1370,9 @@ def handle_provider_failure(order: dict, chain: list, current_idx: int, provider
     """
     attempts = int(order.get("retry_attempts") or 0) + 1
     order_id = order["id"]
+
+    if hold_if_unknown(supabase, order_id, provider, reason):
+        return      # never re-send or escalate: the provider may already have this order
 
     if attempts < MAX_ATTEMPTS_PER_PROVIDER:
         supabase.table("orders").update({"retry_attempts": attempts}).eq("id", order_id).execute()
@@ -2575,7 +2589,7 @@ async def retry_stuck_orders():
 
                         if not bg_bundles.get("success"):
                             logger.warning("RETRY JOB: BG bundle fetch failed for order %s", order['id'])
-                            handle_provider_failure(order, chain, current_idx, provider, bg_bundles)
+                            handle_provider_failure(order, chain, current_idx, provider, f"Bundles Ghana fetch failed: {bg_bundles.get('error')}")
                             continue
 
                         bundle_volume = order["bundle"].upper().replace(" ", "")
@@ -2707,10 +2721,11 @@ async def retry_stuck_orders():
 
                 except Exception as e:
                     logger.error("RETRY JOB: error on order %s: %s", order.get('id'), str(e))
+                    hold_if_unknown(supabase, order.get("id"), provider, e)
 
             # ── STATUS SYNC ───────────────────────────────────────────────
             logger.info("STATUS SYNC: scanning for unresolved processing orders...")
-            sync_cutoff = (now - timedelta(days=3)).isoformat()
+            sync_cutoff = (now - timedelta(days=7)).isoformat()
 
             processing = supabase.table("orders") \
                 .select("*") \
@@ -2724,7 +2739,9 @@ async def retry_stuck_orders():
 
             for order in proc_orders:
                 try:
-                    provider = get_provider(order["network"])
+                    if is_unconfirmed(order.get("datamart_ref")):
+                        continue
+                    provider = provider_of(order)
                     ref      = order.get("datamart_ref")
                     order_id = order.get("datamart_order_id")
 
@@ -3142,7 +3159,8 @@ async def retry_stuck_order_payments():
 
                     except Exception as dispatch_err:
                         logger.error("ORDER PAYMENT RETRY: dispatch error for order %s: %s", order_id, str(dispatch_err))
-                        supabase.table("orders").update({"status": "failed"}).eq("id", order_id).execute()
+                        if not hold_if_unknown(supabase, order_id, provider, dispatch_err):
+                            supabase.table("orders").update({"status": "failed"}).eq("id", order_id).execute()
 
                 except Exception as e:
                     logger.error("ORDER PAYMENT RETRY: error verifying order %s: %s", order_id, str(e))
@@ -4012,6 +4030,8 @@ def dispatch_paid_order(order: dict, reference: str) -> dict:
     except Exception as e:
         logger.error("PURCHASE ERROR: %s", str(e))
         print(f"PURCHASE ERROR: {str(e)}")
+        if hold_if_unknown(supabase, order["id"], provider, e):
+            return {"status": "success"}
         supabase.table("orders").update({"status": "failed"}).eq("paystack_ref", reference).execute()
         return {"status": "purchase failed"}
 
@@ -4412,6 +4432,25 @@ async def agyekumdata_webhook(request: Request):
 # =========================
 # SYNC ORDER
 # =========================
+def sync_order_status(order: dict):
+    """Ask DataMart where an order is and save a final result. Returns the final status, else None."""
+    if provider_of(order) != "DATAMART":
+        return None
+    try:
+        res = requests.get(
+            f"{DATAMART_BASE}/order-status/{order.get('datamart_order_id') or order['datamart_ref']}",
+            headers={"X-API-Key": DATAMART_API_KEY}, timeout=REQUEST_TIMEOUT)
+        status = str(res.json().get("data", {}).get("orderStatus", "")).lower()
+    except Exception as e:
+        logger.warning("SYNC ORDER: order %s status check failed: %s", order.get("id"), e)
+        return None
+    final = ("successful" if status in ["completed", "success", "delivered", "successful", "resolved"]
+             else "failed" if status in ["failed", "cancelled", "refunded"] else None)
+    if final:
+        supabase.table("orders").update({"status": final}).eq("id", order["id"]).execute()
+    return final
+
+
 @router.post("/orders/sync/{reference}")
 @limiter.limit("20/minute")
 def sync_order(request: Request, reference: str):
@@ -4427,10 +4466,10 @@ def sync_order(request: Request, reference: str):
             _settle_if_paid(order, paid_ref=reference)
             order   = _find_order_by_ref(order["paystack_ref"]) or order
             tracker = order.get("datamart_order_id") or order.get("datamart_ref")
-        if not tracker:
+        if not tracker or is_unconfirmed(order.get("datamart_ref")):
             return {"status": order.get("status") or "not processed yet"}
 
-        provider = get_provider(order["network"])
+        provider = provider_of(order)
 
         if provider == "DATAMART":
             dm = requests.get(
@@ -5596,6 +5635,8 @@ async def agent_buy_data(request: Request, payload: AgentBuyDataRequest):
                                 "datamart_order_id": str(bg_order["order"]["id"]),
                                 "status": "processing"
                             }).eq("id", order_id).execute()
+                        else:
+                            hold_if_unknown(supabase, order_id, provider, bg_order.get("error"))
 
             elif provider == "SWIFT_DATA_LINK":
                 volume = float(extract_capacity(bundle) or 0)
@@ -5606,6 +5647,8 @@ async def agent_buy_data(request: Request, payload: AgentBuyDataRequest):
                         "datamart_order_id": sdl.get("orderId"),
                         "status": "processing"
                     }).eq("id", order_id).execute()
+                else:
+                    hold_if_unknown(supabase, order_id, provider, sdl.get("error"))
 
             elif provider == "AGYEKUMDATA":
                 package_id = get_agyekumdata_package_id(network, bundle)
@@ -5631,9 +5674,11 @@ async def agent_buy_data(request: Request, payload: AgentBuyDataRequest):
                         "AGENT BUY DATA: AGYEKUMDATA rejected order %s: %s",
                         order_id, agd
                     )
+                    hold_if_unknown(supabase, order_id, provider, agd.get("error"))
 
         except Exception as dispatch_err:
             logger.error("AGENT BUY DATA DISPATCH ERROR: %s", str(dispatch_err))
+            hold_if_unknown(supabase, order_id, provider, dispatch_err)
 
         return {
             "status":             "success",

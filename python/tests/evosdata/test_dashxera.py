@@ -73,7 +73,14 @@ class Q:
         self.rows = [r for r in self.rows if r.get(c) is v]
         return self
 
+    def like(self, c, pat):
+        self.rows = [r for r in self.rows if str(r.get(c) or "").startswith(pat.rstrip("%*"))]
+        return self
+
     def or_(self, expr):
+        if expr == "datamart_ref.is.null,datamart_ref.like.UNCONFIRMED-*":
+            self.rows = [r for r in self.rows
+                         if r.get("datamart_ref") is None or str(r["datamart_ref"]).startswith("UNCONFIRMED-")]
         return self
 
     @property

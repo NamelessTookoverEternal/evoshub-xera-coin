@@ -488,9 +488,14 @@ def schedule_recheck(reason: str = "purchase") -> None:
         logger.warning("DATAMART STOCK: couldn't schedule recheck (%s)", exc)
 
 
+PURCHASE_TIMEOUT = 30
+
+
 def purchase_post(*args, **kwargs):
     """requests.post for any DataMart purchase call. Whatever the outcome
     (success or rejection) the wallet is re-read right after."""
+    # DataMart can take the order and answer late: a short timeout turns a sale into a false failure.
+    kwargs["timeout"] = max(kwargs.get("timeout") or 0, PURCHASE_TIMEOUT)
     try:
         return requests.post(*args, **kwargs)
     finally:

@@ -66,6 +66,7 @@ from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel
 
 from services.evosdata import datamart_stock
+from services.evosdata.dispatch_safety import hold_if_unknown
 
 logger = logging.getLogger("spin")
 
@@ -769,6 +770,7 @@ def claim_prize(request: Request, body: ClaimBody):
     except Exception as e:
         # Left 'processing' with no provider ref: retry_stuck_orders() picks it up after 10 minutes.
         logger.error("SPIN CLAIM: first dispatch of order %s failed (%s) - retry job will handle it", order["id"], e)
+        hold_if_unknown(db, order["id"], _main().get_provider(network), e)
 
     return {"status": "claimed", "delivery": delivery, "prize_gb": gb, "network": network,
             "phone": phone, "reference": evos_ref}
