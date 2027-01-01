@@ -35,6 +35,10 @@
   to = "/appevoxera.html"
   status = 200
 [[redirects]]
+  from = "/phasepage"
+  to = "/phasepage.html"
+  status = 200
+[[redirects]]
   from = "/updates"
   to = "/updates.html"
   status = 200
@@ -148,10 +152,17 @@
   from = "/evosgpt/*"
   to = "/evosgpt/index.html"
   status = 200
+# The Ecosystem lives on the app home now; old links keep working.
 [[redirects]]
   from = "/ecosystem"
-  to = "/ecosystem.html"
-  status = 200
+  to = "/appevoxera#ecosystem"
+  status = 301
+  force = true
+[[redirects]]
+  from = "/ecosystem.html"
+  to = "/appevoxera#ecosystem"
+  status = 301
+  force = true
 
 # Same headers as vercel.json. NOTE: connect-src is pinned to
 # api.evoshub.xyz for the eventual production domain — during Netlify/Fly/Render
@@ -162,11 +173,11 @@
 [[headers]]
   for = "/*"
   [headers.values]
-    X-Frame-Options = "DENY"
+    X-Frame-Options = "SAMEORIGIN"
     X-Content-Type-Options = "nosniff"
     Referrer-Policy = "strict-origin-when-cross-origin"
     Permissions-Policy = "camera=(self), microphone=(), geolocation=()"
-    Content-Security-Policy = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com https://fonts.reown.com; img-src 'self' data: blob: https:; connect-src 'self' https://*.supabase.co wss://*.supabase.co https://api.evoshub.xyz https://*.fly.dev https://*.onrender.com https://raw.githubusercontent.com https://config.ton.org https://*.tonapi.io https://*.tonhubapi.com https://*.mytonwallet.org https://*.tonkeeper.com https://*.walletbot.me https://*.tonconnect.org https://*.ton.org https://*.walletconnect.org https://*.walletconnect.com wss://*.walletconnect.org wss://*.walletconnect.com https://*.reown.com wss://*.reown.com https://*.web3modal.org https://*.web3modal.com https://bsc-dataseed.bnbchain.org https://bsc-testnet-rpc.publicnode.com https://data-seed-prebsc-1-s1.bnbchain.org; frame-src 'self' https://verify.walletconnect.org https://verify.walletconnect.com; frame-ancestors 'self'; base-uri 'self'; form-action 'self'"
+    Content-Security-Policy = "default-src 'self'; script-src 'self' https://sdk.minepi.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com https://fonts.reown.com; img-src 'self' data: blob: https:; connect-src 'self' https://*.minepi.com https://*.supabase.co wss://*.supabase.co https://api.evoshub.xyz https://*.fly.dev https://*.onrender.com https://raw.githubusercontent.com https://config.ton.org https://*.tonapi.io https://*.tonhubapi.com https://*.mytonwallet.org https://*.tonkeeper.com https://*.walletbot.me https://*.tonconnect.org https://*.ton.org https://*.walletconnect.org https://*.walletconnect.com wss://*.walletconnect.org wss://*.walletconnect.com https://*.reown.com wss://*.reown.com https://*.web3modal.org https://*.web3modal.com https://bsc-dataseed.bnbchain.org https://bsc-testnet-rpc.publicnode.com https://data-seed-prebsc-1-s1.bnbchain.org; frame-src 'self' https://*.minepi.com https://verify.walletconnect.org https://verify.walletconnect.com; frame-ancestors 'self' https://*.minepi.com; base-uri 'self'; form-action 'self'"
 
 # Service worker + manifest must always revalidate so installs pick up updates.
 [[headers]]

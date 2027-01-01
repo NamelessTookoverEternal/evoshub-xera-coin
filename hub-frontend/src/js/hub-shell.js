@@ -55,6 +55,8 @@ function icon(name, cls = '') {
  * highlighted.
  */
 export function mountHubShell(activeKey) {
+    const noXera = document.documentElement.dataset.edition === 'pi' && document.documentElement.dataset.xera === 'hidden';
+    const keep = (list) => (noXera ? list.filter((i) => i.key !== 'xera') : list);
     const user = getUser();
     const displayName = user?.full_name || user?.username || 'there';
     const initial = (user?.full_name || user?.username || 'E').trim().charAt(0).toUpperCase();
@@ -67,7 +69,7 @@ export function mountHubShell(activeKey) {
                 <span class="hub-side-brand-text">EVOXERA</span>
             </div>
             <nav class="hub-side-nav" aria-label="EVOS Hub">
-                ${NAV_ITEMS.map(item => `
+                ${keep(NAV_ITEMS).map(item => `
                     <a class="hub-side-link${item.key === activeKey ? ' active' : ''}" href="${item.href}">
                         ${icon(item.icon, 'hub-side-icon')}
                         <span>${item.label}</span>
@@ -97,7 +99,7 @@ export function mountHubShell(activeKey) {
 
     const bottomNav = document.getElementById('hubBottomNav');
     if (bottomNav) {
-        bottomNav.innerHTML = MOBILE_ITEMS.map(item => item.raised ? `
+        bottomNav.innerHTML = keep(MOBILE_ITEMS).map(item => item.raised ? `
             <a class="hub-bottom-link hub-bottom-mid" href="${item.href}" aria-label="${item.label}">
                 ${icon(item.icon, 'hub-bottom-icon')}
             </a>

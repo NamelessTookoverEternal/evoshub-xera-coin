@@ -3,12 +3,13 @@ import { getUser } from './evos-session.js';
 import { mountHubShell } from './hub-shell.js';
 import { guestGate } from './guest-access.js';
 import { apiFetch } from './hub-api.js';
+import { mountPiCard } from './pi-card.js';
 
 initTheme();
 
 const PRODUCTS = [
     { key: 'evosdata', name: 'EVOS Data', href: '/evosdata', color: '#12b886', icon: '<path d="M4 18v-3M9.3 18v-6M14.7 18v-9M20 18V4"/>' },
-    { key: 'xera',     name: 'XERA',      href: '/xera',     color: '#5b6cff', icon: '<path d="M13 2 4 14h6l-1 8 9-12h-6l1-8Z"/>' },
+    { key: 'xera',     hidePi: true, name: 'XERA',      href: '/xera',     color: '#5b6cff', icon: '<path d="M13 2 4 14h6l-1 8 9-12h-6l1-8Z"/>' },
     { key: 'evosgpt',  name: 'EVOSGPT',   href: '/evosgpt',  color: '#f59f00', icon: '<rect x="7" y="7" width="10" height="10" rx="2"/><circle cx="12" cy="12" r="1.8"/>' },
 ];
 
@@ -16,6 +17,7 @@ const esc = (v) => { const d = document.createElement('div'); d.textContent = St
 
 if (guestGate('see your profile')) {
     mountHubShell('profile');
+    mountPiCard(document.getElementById('hpPi'));
     load();
 }
 
@@ -28,7 +30,7 @@ async function load() {
     if (data && data.status === 'ok') {
         drawMe(data);
         drawProducts(data.products || {});
-        if (data.products && data.products.xera) loadMining();
+        if (data.products && data.products.xera && !(document.documentElement.dataset.edition === 'pi' && document.documentElement.dataset.xera === 'hidden')) loadMining();
         loadRewards();
     } else {
         drawProducts({});
@@ -49,7 +51,7 @@ function drawMe(d) {
 
 function drawProducts(used) {
     const el = document.getElementById('hpProducts');
-    el.innerHTML = PRODUCTS.map((p) => {
+    el.innerHTML = PRODUCTS.filter((p) => !(p.hidePi && document.documentElement.dataset.edition === 'pi' && document.documentElement.dataset.xera === 'hidden')).map((p) => {
         const known = used !== null;
         const on = known && !!used[p.key];
         const state = !known ? '' : on ? '<span class="hp-ok">&#10004; In use</span>' : '<span class="hp-no">&#10006; Not used yet</span>';

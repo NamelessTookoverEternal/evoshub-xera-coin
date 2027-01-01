@@ -26,13 +26,49 @@
 .nm-actions{display:flex;gap:10px;margin-top:12px}
 .nm-actions .btn{flex:1;margin:0}
 .nm-cancel{flex:none;padding:0 14px;border-radius:12px;border:1px solid rgba(120,150,255,.3);background:transparent;color:#c4cdea;font-size:.92rem;cursor:pointer}
+
+/* ---- sign-in / create account: layout polish (page-scoped; ids and form logic unchanged) ---- */
+.auth{justify-content:flex-start;padding-top:calc(30px + env(safe-area-inset-top))}
+.lg-brand{width:100%;max-width:400px;display:flex;align-items:center;gap:14px;margin:0 0 14px}
+.lg-brand img{width:48px;height:48px;border-radius:14px;object-fit:cover;flex:none;box-shadow:0 8px 22px rgba(76,126,255,.35)}
+.lg-brand b{display:block;font-size:1.15rem;font-weight:800;color:#f2f6ff}
+.lg-brand span{display:block;font-size:.8rem;color:#8d9ab8;margin-top:2px;line-height:1.35}
+.lg-chips{width:100%;max-width:400px;display:flex;flex-wrap:wrap;gap:6px;list-style:none;margin:0 0 18px;padding:0}
+.lg-chips li{font-size:.74rem;font-weight:700;padding:5px 11px;border-radius:999px;color:#bcd0ff;background:rgba(76,126,255,.12);border:1px solid rgba(76,126,255,.28)}
+#authContext{width:100%;max-width:400px;text-align:left!important;margin:0 0 12px!important;font-size:.84rem;color:#9fb0d6}
+.auth-tabs{border-radius:999px;padding:4px;margin-bottom:16px}
+.auth-tab{border-radius:999px;font-size:.88rem;padding:11px 8px}
+.auth-tab.active{background:linear-gradient(135deg,#4c7eff,#3560d8);box-shadow:0 6px 18px rgba(76,126,255,.35)}
+.auth-form{background:rgba(10,16,32,.72);border:1px solid rgba(120,150,255,.16);border-radius:22px;padding:22px 18px 18px;backdrop-filter:blur(16px);-webkit-backdrop-filter:blur(16px)}
+.auth-form[hidden]{display:none}
+.auth-form h1{font-size:1.3rem;margin:0 0 4px}
+.auth p.sub{font-size:.84rem;margin:0 0 18px}
+.field{margin-bottom:14px}
+.field label{font-size:.82rem;font-weight:700;color:#aebbd8;margin-bottom:7px}
+.field input{border-radius:14px;padding:14px 16px;background:#0b1224;border:1.5px solid rgba(120,150,255,.16);font-size:1rem}
+.field input:focus{border-color:#4c7eff;box-shadow:0 0 0 3px rgba(76,126,255,.18)}
+.pw-wrap{position:relative;display:block}
+.pw-wrap input{padding-right:50px}
+.pw-eye{position:absolute;right:6px;top:50%;transform:translateY(-50%);width:40px;height:40px;border:0;background:none;color:#8d9ab8;cursor:pointer;display:grid;place-items:center;border-radius:12px}
+.pw-eye:focus-visible{outline:2px solid #4c7eff}
+.auth-form .btn{border-radius:14px;padding:15px 18px;font-weight:800;font-size:1rem;margin-top:4px}
+.auth-foot{margin-top:16px;font-size:.84rem}
+.auth-foot.legal{margin-top:18px;font-size:.76rem}
+.linklike{text-decoration:none;color:#7ea1ff;font-weight:800}
+.linklike:hover{text-decoration:underline}
+@media (min-width:700px){.auth{justify-content:center}}
 </style>
+<script src="/edition.js"></script>
 </head>
 <body>
 <div class="app">
   <section class="auth" id="authView">
-    <div class="xera-brand-lockup">EVOS HUB</div>
-    <p class="sub" id="authContext" hidden style="text-align:center;margin:0 0 12px"></p>
+    <header class="lg-brand">
+      <img src="/assets/images/evoxera-mark.png" alt="" width="48" height="48"/>
+      <div><b>EVOS Hub</b><span>One account for every EVOXERA product</span></div>
+    </header>
+    <ul class="lg-chips" aria-label="Works with"><li>EVOS Data</li><li>XERA mining</li><li>EVOSGPT</li></ul>
+    <p class="sub" id="authContext" hidden></p>
 
     <div class="auth-tabs" role="tablist">
       <button class="auth-tab active" id="tabLogin" type="button" role="tab" aria-selected="true">Sign in</button>
@@ -49,7 +85,7 @@
       </div>
       <div class="field">
         <label for="password">Password</label>
-        <input id="password" type="password" autocomplete="current-password" required/>
+        <input id="password" data-pw-toggle type="password" autocomplete="current-password" required/>
       </div>
       <p class="auth-foot" style="text-align:right;margin:-4px 0 12px"><a class="linklike" id="forgotLink" href="/evosdata/forgot-password">Forgot password?</a></p>
       <button class="btn" type="submit">Sign in</button>
@@ -75,12 +111,12 @@
       </div>
       <div class="field">
         <label for="regPassword">Password</label>
-        <input id="regPassword" type="password" autocomplete="new-password" minlength="8" required/>
+        <input id="regPassword" data-pw-toggle type="password" autocomplete="new-password" minlength="8" required/>
         <span class="field-hint">At least 8 characters.</span>
       </div>
       <div class="field">
         <label for="regPassword2">Confirm password</label>
-        <input id="regPassword2" type="password" autocomplete="new-password" minlength="8" required/>
+        <input id="regPassword2" data-pw-toggle type="password" autocomplete="new-password" minlength="8" required/>
       </div>
       <div class="field">
         <label for="regRef">Invite code <span class="opt">(optional)</span></label>
@@ -108,6 +144,9 @@
     </div>
   </form>
 </div>
+<script type="module" src="../js/password-toggle.js"></script>
 <script type="module" src="../js/hub-login.js"></script>
+<script type="module" src="../js/pi-login.js"></script>
+<script src="/free-data-tab.js" data-product="hub" defer></script>
 </body>
 </html>

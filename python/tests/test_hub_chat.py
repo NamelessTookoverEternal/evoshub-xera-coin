@@ -11,6 +11,7 @@ class Q:
     def eq(self, k, v): self.f.append(lambda r: r.get(k) == v); return self
     def neq(self, k, v): self.f.append(lambda r: r.get(k) != v); return self
     def gt(self, k, v): self.f.append(lambda r: r.get(k) > v); return self
+    def gte(self, k, v): self.f.append(lambda r: str(r.get(k)) >= v); return self
     def in_(self, k, v): self.f.append(lambda r: r.get(k) in v); return self
     def ilike(self, k, pat):
         rx = re.compile("^" + re.escape(pat.replace("\\_", "\x00").replace("\\%", "\x01")).replace("\x00", "_").replace("\x01", "%") + "$", re.I)

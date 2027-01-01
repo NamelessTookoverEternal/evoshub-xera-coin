@@ -202,3 +202,19 @@ a.ac-tile:hover{border-color:var(--ac-line-2)}
 .ac-pg .ac-pg-h + .ac-row{border-top:0}
 .ac-more summary{cursor:pointer;padding:10px 0 2px;opacity:.75;font-size:.85rem}
 .ac-pill.warn{background:rgba(245,158,11,.18);color:#f59e0b}
+
+/* ---- fit every screen: nothing may push the page wider than the phone ---- */
+.ac-main,.ac-main>*,.gf-root,.gf-root .dx-stack>*{min-width:0;max-width:100%}
+.gf-root .dx-kpis{grid-template-columns:repeat(auto-fit,minmax(min(170px,100%),1fr))}
+.gf-root .dx-panel,.gf-root .dx-card{overflow-x:auto}
+.gf-root .dx-panel-head{flex-wrap:wrap}
+.gf-root input,.gf-root select,.gf-root textarea{max-width:100%;min-width:0;box-sizing:border-box}
+.gf-root table{width:100%;border-collapse:collapse}
+.gf-root td,.gf-root th{padding:8px 10px;text-align:left;vertical-align:top}
+.ac-panel textarea,.ac-main textarea{max-width:100%;box-sizing:border-box}
+.ac-row,.ac-item,.ac-meta{overflow-wrap:anywhere}
+@media (max-width:520px){
+  .gf-root .dx-panel,.gf-root .dx-card{padding:12px}
+  .gf-root table{font-size:.82rem}
+  .gf-root td,.gf-root th{padding:6px 6px}
+}
