@@ -6,12 +6,15 @@ from services.evosdata import core
 class FakeTable:
     def __init__(s, rows): s.rows = rows
     def select(s, *_): return s
+    def limit(s, *_): return s
     def execute(s):
         class R: pass
         r = R(); r.data = s.rows; return r
 class FakeSB:
     def __init__(s): s.rows=[{"network":"MTN","bundle":"1GB","price":5.0}]; s.calls=0
-    def table(s, n): s.calls+=1; return FakeTable(s.rows)
+    def table(s, n):
+        s.calls+=1
+        return FakeTable(s.rows if n == "prices" else [])
 
 def client(monkeypatch, sb):
     monkeypatch.setattr(core, "supabase", sb)
@@ -23,7 +26,7 @@ def client(monkeypatch, sb):
 def test_served_from_cache_and_version(monkeypatch):
     sb = FakeSB(); c = client(monkeypatch, sb)
     r1 = c.get("/prices").json(); r2 = c.get("/prices").json()
-    assert sb.calls == 1                      # second hit never touched Supabase
+    assert sb.calls == 2                      # prices + lane_prices; second hit never touched Supabase
     assert r1["data"][0]["in_stock"] is True and r1["version"] == r2["version"]
     assert "in_stock" not in core._prices_cache["data"][0]   # cache not polluted
     sb.rows = [{"network":"MTN","bundle":"1GB","price":5.0},{"network":"MTN","bundle":"2GB","price":9.0}]

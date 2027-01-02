@@ -2,6 +2,7 @@
 from services.evosdata import xera_discount as x
 
 TABLES = {
+    "lane_prices": [],
     "prices": [{"network": "MTN", "bundle": "1GB", "price": 5.5}, {"network": "MTN", "bundle": "15GB", "price": 65},
                {"network": "TELECEL", "bundle": "10GB", "price": 120}, {"network": "MTN", "bundle": "2GB", "price": 0.1}],
     "data_bundle_costs": [{"network": "MTN", "bundle": "1GB", "cost": 4.10}, {"network": "MTN", "bundle": "15GB", "cost": 58}],
@@ -50,7 +51,7 @@ def test_one_set_of_queries_however_many_bundles_and_kept_60s():
     _fresh(); sb = _SB(); cfg = x.load_config(sb)
     CALLS["n"] = 0; x.quote_all(sb, 7, cfg); first = CALLS["n"]
     CALLS["n"] = 0; x.quote_all(sb, 7, cfg)
-    assert first <= 4 and CALLS["n"] == 0
+    assert first <= 5 and CALLS["n"] == 0        # prices is two tables: prices + lane_prices
 
 
 def test_orders_ask_the_database_again_but_screens_may_reuse_a_young_answer():

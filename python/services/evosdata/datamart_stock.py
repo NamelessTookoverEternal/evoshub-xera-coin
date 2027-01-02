@@ -28,6 +28,7 @@ from datetime import datetime, timezone
 from typing import Dict, List, Optional
 
 import requests
+from services.evosdata.lane_prices import all_price_rows
 
 logger = logging.getLogger("datamart_stock")
 
@@ -206,7 +207,8 @@ def reference_prices() -> Dict[tuple, float]:
     ok = False
     for table, col in (("prices", "price"), ("base_prices", "cost_price")):
         try:
-            rows = _db().table(table).select(f"network, bundle, {col}").execute().data or []
+            rows = (all_price_rows(_db(), f"network, bundle, {col}") if table == "prices"
+                    else _db().table(table).select(f"network, bundle, {col}").execute().data or [])
             ok = True
         except Exception as exc:
             logger.warning("STOCK: couldn't read %s (%s)", table, exc)

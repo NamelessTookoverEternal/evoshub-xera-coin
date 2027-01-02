@@ -19,9 +19,12 @@ import re
 import sys
 import threading
 import time
+from datetime import datetime, timezone
 from typing import Optional
 
 import requests
+
+from services.evosdata.lane_prices import LANE_TABLE
 
 logger = logging.getLogger("express")
 
@@ -123,8 +126,31 @@ def fetch_cost_prices(force: bool = False) -> Optional[dict]:
     return out
 
 
+def _write_rows(db, network: str, want: dict) -> int:
+    """Make the `lane_prices` rows of one network equal to `want` {bundle: {price, cost, details}}."""
+    have = db.table(LANE_TABLE).select("*").eq("network", network).execute().data or []
+    by = {r.get("bundle"): r for r in have}
+    n = 0
+    for bundle, new in want.items():
+        row = by.get(bundle)
+        if row is None:
+            db.table(LANE_TABLE).insert({"network": network, "bundle": bundle, **new}).execute()
+        elif (abs(float(row.get("price") or 0) - new["price"]) > 0.004
+              or abs(float(row.get("cost") or 0) - new["cost"]) > 0.004 or row.get("details") != new["details"]):
+            db.table(LANE_TABLE).update({**new, "updated_at": datetime.now(timezone.utc).isoformat()}) \
+                .eq("network", network).eq("bundle", bundle).execute()
+        else:
+            continue
+        n += 1
+    for bundle in by:
+        if bundle not in want:
+            db.table(LANE_TABLE).delete().eq("network", network).eq("bundle", bundle).execute()
+            n += 1
+    return n
+
+
 def sync_price_rows(db) -> int:
-    """Keep the MTN_EXPRESS rows in `prices` equal to DataMart's price + markup. Rows for sizes DataMart no longer
+    """Keep the MTN_EXPRESS rows in `lane_prices` equal to DataMart's price + markup. Sizes DataMart no longer
     offers are removed, so they can't be bought. Returns how many rows were written."""
     info = fetch_cost_prices(force=True)
     if info is None:
@@ -133,22 +159,8 @@ def sync_price_rows(db) -> int:
     if info["enabled"]:
         for cap, cost in info["prices"].items():
             label = f"{cap[:-2] if cap.endswith('.0') else cap}GB"
-            want[label] = sell_price(cost)
-    have = db.table("prices").select("*").eq("network", EXPRESS_NETWORK).execute().data or []
-    by_bundle = {r.get("bundle"): r for r in have}
-    n = 0
-    for bundle, price in want.items():
-        row = by_bundle.get(bundle)
-        if row is None:
-            db.table("prices").insert({"network": EXPRESS_NETWORK, "bundle": bundle, "price": price}).execute()
-            n += 1
-        elif abs(float(row.get("price") or 0) - price) > 0.004:
-            db.table("prices").update({"price": price}).eq("network", EXPRESS_NETWORK).eq("bundle", bundle).execute()
-            n += 1
-    for bundle in by_bundle:
-        if bundle not in want:
-            db.table("prices").delete().eq("network", EXPRESS_NETWORK).eq("bundle", bundle).execute()
-            n += 1
+            want[label] = {"price": sell_price(cost), "cost": float(cost), "details": None}
+    n = _write_rows(db, EXPRESS_NETWORK, want)
     if n:
         logger.info("express: %d price rows synced (markup GH₵%.2f)", n, MARKUP_GHS)
     return n
@@ -260,24 +272,15 @@ def mashup_label(cost) -> str:
 
 
 def sync_mashup_rows(db) -> int:
-    """MASHUP rows in `prices` = DataMart's package price + markup, only while the lane is open."""
+    """MASHUP rows in `lane_prices` = DataMart's package price + markup, only while the lane is open."""
     info = fetch_mashup(force=True)
     if info is None:
         return 0
-    want = {mashup_label(p["cost"]): round(p["price"] + MASHUP_MARKUP_GHS, 2) for p in info["packages"]} if info["open"] else {}
-    have = db.table("prices").select("*").eq("network", MASHUP_NETWORK).execute().data or []
-    by = {r.get("bundle"): r for r in have}
-    n = 0
-    for b, price in want.items():
-        row = by.get(b)
-        if row is None:
-            db.table("prices").insert({"network": MASHUP_NETWORK, "bundle": b, "price": price}).execute(); n += 1
-        elif abs(float(row.get("price") or 0) - price) > 0.004:
-            db.table("prices").update({"price": price}).eq("network", MASHUP_NETWORK).eq("bundle", b).execute(); n += 1
-    for b in by:
-        if b not in want:
-            db.table("prices").delete().eq("network", MASHUP_NETWORK).eq("bundle", b).execute(); n += 1
-    return n
+    keys = ("title", "mb", "capacity", "onnetMins", "offnetMins", "sms", "validityDays")
+    want = {mashup_label(p["cost"]): {"price": round(p["price"] + MASHUP_MARKUP_GHS, 2), "cost": float(p["price"]),
+                                      "details": {k: p.get(k) for k in keys}}
+            for p in info["packages"]} if info["open"] else {}
+    return _write_rows(db, MASHUP_NETWORK, want)
 
 
 def public_mashup() -> dict:

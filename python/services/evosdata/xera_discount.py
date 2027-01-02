@@ -26,6 +26,7 @@ import time
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal, ROUND_HALF_UP, ROUND_DOWN
 from typing import Any, Optional
+from services.evosdata.lane_prices import all_price_rows
 
 logger = logging.getLogger(__name__)
 
@@ -338,7 +339,7 @@ def quote_all(sb, user_id: int, cfg: Optional[dict] = None) -> dict:
         return hit[1]
     try:
         status = _lookup_user(sb, uid)
-        prices = sb.table("prices").select("network,bundle,price").limit(5000).execute().data or []
+        prices = all_price_rows(sb, "network,bundle,price")
         maps = {"cost": _cost_map(sb, "data_bundle_costs", "cost"), "base": _cost_map(sb, "base_prices", "cost_price")}
     except Exception as exc:
         logger.warning("XERA DISCOUNT: all-bundles quote failed for user %s: %s", uid, exc)

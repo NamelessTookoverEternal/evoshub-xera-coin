@@ -11,6 +11,7 @@ _prev = sys.modules.get("services.evosdata.core")
 sys.modules["services.evosdata.core"] = core_stub      # express reads key/base from core; the stub avoids needing Supabase
 
 from services.evosdata import express, lanes   # noqa: E402
+from services.evosdata.lane_prices import all_price_rows, table_for   # noqa: E402
 
 if _prev is None:
     sys.modules.pop("services.evosdata.core", None)   # never leave the stub behind for other test files
@@ -22,11 +23,14 @@ class Q:
     def __init__(s, db, t): s.db, s.t, s.f, s.op, s.pl = db, t, {}, "select", None
     def select(s, *a): return s
     def eq(s, k, v): s.f[k] = v; return s
+    def limit(s, n): return s
     def insert(s, r): s.op, s.pl = "insert", r; return s
     def update(s, r): s.op, s.pl = "update", r; return s
     def delete(s): s.op = "delete"; return s
     def execute(s):
-        rows = s.db.rows
+        rows = s.db.prices if s.t == "prices" else s.db.rows
+        assert s.t in ("prices", "lane_prices")
+        assert s.t != "prices" or s.op == "select", "code must never write the prices table"
         m = [r for r in rows if all(r.get(k) == v for k, v in s.f.items())]
         if s.op == "insert": rows.append(dict(s.pl))
         elif s.op == "update": [r.update(s.pl) for r in m]
@@ -35,7 +39,8 @@ class Q:
 
 
 class DB:
-    def __init__(s, rows): s.rows = rows
+    """`rows` is lane_prices; `prices` is the hand-managed table."""
+    def __init__(s, rows, prices=None): s.rows, s.prices = rows, prices or []
     def table(s, t): return Q(s, t)
 
 
@@ -59,14 +64,14 @@ def test_payload_is_express_with_our_ref():
 
 
 def test_sync_prices_adds_updates_removes():
-    db = DB([{"network": "MTN_EXPRESS", "bundle": "1GB", "price": 1.0}, {"network": "MTN_EXPRESS", "bundle": "9GB", "price": 9.0},
-             {"network": "MTN", "bundle": "1GB", "price": 5.0}])
+    db = DB([{"network": "MTN_EXPRESS", "bundle": "1GB", "price": 1.0}, {"network": "MTN_EXPRESS", "bundle": "9GB", "price": 9.0}],
+            prices=[{"network": "MTN", "bundle": "1GB", "price": 5.0}])
     body = {"data": {"enabled": True, "prices": {"1": 5.5, "5": 27.5}}}
     with mock.patch.object(express.requests, "get", return_value=mock.Mock(json=lambda: body)):
         express.sync_price_rows(db)
     ex = {r["bundle"]: r["price"] for r in db.rows if r["network"] == "MTN_EXPRESS"}
     assert ex == {"1GB": express.sell_price(5.5), "5GB": express.sell_price(27.5)}
-    assert any(r["network"] == "MTN" and r["price"] == 5.0 for r in db.rows)     # normal MTN untouched
+    assert db.prices == [{"network": "MTN", "bundle": "1GB", "price": 5.0}]      # hand-managed table untouched
 
 
 def test_sync_disabled_removes_all():
@@ -167,3 +172,13 @@ def test_lane_mashup_separate():
     now = datetime.now(timezone.utc)
     r = {"id": 1, "network": "MASHUP", "status": "processing", "created_at": (now - timedelta(minutes=2)).isoformat(), "paystack_ref": "R1"}
     assert lanes.compute([r], now)["evos"]["state"] == "processing"
+
+
+def test_price_reads_use_the_right_table():
+    assert table_for("MTN_EXPRESS") == table_for("mashup") == "lane_prices" and table_for("MTN") == "prices"
+    db = DB([{"network": "MASHUP", "bundle": "GH10", "price": 10, "cost": 9.5, "details": {}}],
+            prices=[{"network": "MTN", "bundle": "1GB", "price": 5}, {"network": "MASHUP", "bundle": "GH10", "price": 1}])
+    rows = all_price_rows(db)
+    assert not any("cost" in r or "details" in r for r in rows)     # wholesale cost never leaves
+    got = {(r["network"], r["price"]) for r in rows}
+    assert got == {("MTN", 5), ("MASHUP", 10)}          # a stale lane row in `prices` is ignored

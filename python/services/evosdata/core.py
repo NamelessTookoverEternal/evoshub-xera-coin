@@ -44,6 +44,8 @@ import threading
 from utils.rate_limit import limiter          # the Hub's single shared limiter
 from services.evosdata.db import get_supabase
 from services.evosdata import datamart_stock
+from services.evosdata.lane_prices import all_price_rows, table_for
+from services.evosdata.datamart_link import link_from_webhook
 from services.evosdata.dispatch_safety import hold_if_unknown, is_unconfirmed
 from services.evosdata import paid_sweeper
 from services.evosdata import xera_discount
@@ -1566,7 +1568,7 @@ _prices_cache_lock = threading.Lock()
 def refresh_prices_cache() -> bool:
     """Reload the prices table into memory. On failure the previous copy is kept."""
     try:
-        rows = supabase.table("prices").select("*").execute().data or []
+        rows = all_price_rows(supabase)
         with _prices_cache_lock:
             _prices_cache["data"] = rows
             _prices_cache["updated_at"] = datetime.now(timezone.utc).isoformat()
@@ -1579,7 +1581,7 @@ def refresh_prices_cache() -> bool:
 
 
 async def express_sync_loop():
-    """Keep the MTN Express rows in `prices` equal to DataMart's Express price + markup."""
+    """Keep the Express and MashUp rows in `lane_prices` equal to DataMart's Express price + markup."""
     while True:
         try:
             changed = await asyncio.to_thread(express.sync_price_rows, supabase)
@@ -1650,7 +1652,7 @@ def xera_discount_quote(request: Request, network: str = Query(..., min_length=2
         if not cfg["enabled"]:
             return {"enabled": False}
         require_user(request, user_id)
-        price_res = supabase.table("prices").select("price").eq("network", network.upper()).eq("bundle", bundle).limit(1).execute()
+        price_res = supabase.table(table_for(network)).select("price").eq("network", network.upper()).eq("bundle", bundle).limit(1).execute()
         if not price_res.data:
             raise HTTPException(400, "Invalid bundle")
         q = xera_discount.quote(supabase, user_id, float(price_res.data[0]["price"]), cfg, network=network.upper(), bundle=bundle)
@@ -2819,7 +2821,7 @@ async def retry_stuck_orders():
                     order_id = order.get("datamart_order_id")
 
                     if provider == "DATAMART":
-                        tracker = order_id or ref
+                        tracker = ref or order_id
                         if not tracker:
                             continue
                         dm = requests.get(
@@ -3788,7 +3790,7 @@ def create_order(request: Request, data: CreateOrderRequest):
                     # (reference EVD-...) keep their own discounted price + fee, fixed when the hold was placed.
                     reuse_price = float(order["price"])
                     if not str(order.get("paystack_ref") or "").startswith("EVD-"):
-                        cur = supabase.table("prices").select("price").eq("network", data.network).eq("bundle", data.bundle).limit(1).execute()
+                        cur = supabase.table(table_for(data.network)).select("price").eq("network", data.network).eq("bundle", data.bundle).limit(1).execute()
                         if cur.data:
                             reuse_price = float(cur.data[0]["price"])
                             if abs(reuse_price - float(order["price"])) > 0.004:
@@ -3823,7 +3825,7 @@ def create_order(request: Request, data: CreateOrderRequest):
                         "payment_url": paystack["data"]["authorization_url"],
                     }
 
-        price_res = supabase.table("prices").select("price").eq("network", data.network).eq("bundle", data.bundle).limit(1).execute()
+        price_res = supabase.table(table_for(data.network)).select("price").eq("network", data.network).eq("bundle", data.bundle).limit(1).execute()
         if not price_res.data:
             raise HTTPException(400, "Invalid bundle")
 
@@ -4289,12 +4291,20 @@ async def datamart_webhook(request: Request):
                                      .eq("datamart_ref", order_ref).limit(1).execute().data or [None])[0]
                 except Exception:
                     express_prior = None
-            supabase.table("orders").update({"status": final_status}).eq("datamart_ref", order_ref).execute()
+            updated = supabase.table("orders").update({"status": final_status}).eq("datamart_ref", order_ref).execute()
             logger.info("DATAMART WEBHOOK: updated by datamart_ref=%s → %s", order_ref, final_status)
             # An Express order DataMart could not deliver: return the customer's Paystack payment (once).
             if express_prior and express.is_lane(express_prior.get("network")) \
                     and str(express_prior.get("status") or "").lower() != "failed":
                 await asyncio.to_thread(express.refund_paystack, express_prior.get("paystack_ref"))
+            # We never received this reference: find the order it belongs to. Express and MashUp
+            # references are our own, so an unknown one must never attach to a normal order.
+            if not updated.data and not str(order_ref).startswith(("EXP", "MSH")):
+                order = link_from_webhook(supabase, data, final_status)
+                reference = (order or {}).get("paystack_ref")
+                if (order and final_status != "failed" and order.get("agent_id") and reference
+                        and not str(reference).startswith(("EVOS-AGT-", "EVOS-WLT-"))):
+                    process_agent_profit(order["id"], reference)
         elif order_id:
             supabase.table("orders").update({"status": final_status}).eq("datamart_order_id", str(order_id)).execute()
             logger.info("DATAMART WEBHOOK: updated by order_id=%s → %s", order_id, final_status)
@@ -4532,7 +4542,7 @@ def sync_order_status(order: dict):
         return None
     try:
         res = requests.get(
-            f"{DATAMART_BASE}/order-status/{order.get('datamart_order_id') or order['datamart_ref']}",
+            f"{DATAMART_BASE}/order-status/{order['datamart_ref']}",
             headers={"X-API-Key": DATAMART_API_KEY}, timeout=REQUEST_TIMEOUT)
         status = str(res.json().get("data", {}).get("orderStatus", "")).lower()
     except Exception as e:
@@ -4567,7 +4577,7 @@ def sync_order(request: Request, reference: str):
 
         if provider == "DATAMART":
             dm = requests.get(
-                f"{DATAMART_BASE}/order-status/{tracker}",
+                f"{DATAMART_BASE}/order-status/{order.get('datamart_ref') or tracker}",
                 headers={"X-API-Key": DATAMART_API_KEY},
                 timeout=REQUEST_TIMEOUT
             )

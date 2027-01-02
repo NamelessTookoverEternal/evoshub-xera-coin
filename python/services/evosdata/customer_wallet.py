@@ -38,6 +38,7 @@ from pydantic import BaseModel, Field
 
 from utils.rate_limit import limiter
 from services.evosdata import pricing
+from services.evosdata.lane_prices import table_for
 
 logger = logging.getLogger("customer_wallet")
 
@@ -97,7 +98,7 @@ def _first_row(table: str, cols: str, network: str, bundle: str):
 
 def _price_row(network: str, bundle: str):
     """(card price, cost floor). The price comes from `prices`; the floor from the agent base price, else DataMart's real cost."""
-    row = _first_row("prices", "price", network, bundle)
+    row = _first_row(table_for(network), "price", network, bundle)
     if not row:
         raise HTTPException(400, "Invalid bundle")
     cost = 0.0
