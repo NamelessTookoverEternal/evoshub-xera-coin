@@ -116,3 +116,54 @@ def test_lane_express_separate():
     fast = [row(1, "MTN_EXPRESS", 3)]
     assert lanes.compute(fast, now)["evos"]["state"] == "processing"
     assert lanes.compute([], now)["evos"]["state"] == "idle"
+
+
+# ------------------------------------------------------------------ MashUp
+
+def test_mashup_identity_payload_url():
+    assert express.is_mashup("MASHUP") and express.is_mashup("mtn mashup") and not express.is_mashup("MTN_EXPRESS")
+    assert express.is_lane("MASHUP") and express.is_lane("MTN_EXPRESS") and not express.is_lane("MTN")
+    o = {"id": 5, "network": "MASHUP", "bundle": "GH20", "phone_number": "0241234567"}
+    assert express.purchase_payload(o) == {"phoneNumber": "0241234567", "comboCost": 20, "ref": "MSH5"}
+    assert express.purchase_url(o, "https://dm") == "https://dm/mashup/purchase"
+    assert express.purchase_url({"network": "MTN_EXPRESS", "id": 1}, "https://dm") == "https://dm/purchase"
+
+
+def test_mashup_interpret_uses_reference():
+    r = express.interpret({"status": "success", "data": {"orderId": 3, "reference": "MSH5", "network": "MTN_COMBO"}})
+    assert r["ok"] and r["ref"] == "MSH5" and r["order_id"] == 3
+    assert not express.interpret({"status": "error", "code": "MASHUP_UNAVAILABLE"})["ok"]
+    assert not express.interpret({"status": "error", "code": "MASHUP_NOT_ENABLED"})["retry"]
+
+
+def _pk(open_=True):
+    return {"status": "success", "data": {"open": open_, "packages": [
+        {"comboCost": 10, "price": 9.5, "title": "A", "mb": 500, "onnetMins": 5, "offnetMins": 1, "sms": 10, "validityDays": 7},
+        {"comboCost": 50, "price": 47, "title": "B", "mb": 2000, "validityDays": 30}]}}
+
+
+def test_mashup_sync_and_catalogue():
+    express._mash.update(at=0.0, data=None)
+    db = DB([{"network": "MASHUP", "bundle": "GH99", "price": 1}])
+    with mock.patch.object(express.requests, "get", return_value=mock.Mock(status_code=200, json=lambda: _pk())):
+        express.sync_mashup_rows(db)
+        pub = express.public_mashup()
+    ex = {r["bundle"]: r["price"] for r in db.rows}
+    assert ex == {"GH10": round(9.5 + express.MASHUP_MARKUP_GHS, 2),
+                  "GH50": round(47 + express.MASHUP_MARKUP_GHS, 2)}
+    assert pub["open"] and pub["packages"][0]["bundle"] == "GH10" and pub["packages"][0]["mb"] == 500
+
+
+def test_mashup_closed_or_not_enabled_removes_rows():
+    express._mash.update(at=0.0, data=None)
+    db = DB([{"network": "MASHUP", "bundle": "GH10", "price": 1}])
+    bad = mock.Mock(status_code=403, json=lambda: {"status": "error", "code": "MASHUP_NOT_ENABLED"})
+    with mock.patch.object(express.requests, "get", return_value=bad):
+        express.sync_mashup_rows(db)
+    assert db.rows == []
+
+
+def test_lane_mashup_separate():
+    now = datetime.now(timezone.utc)
+    r = {"id": 1, "network": "MASHUP", "status": "processing", "created_at": (now - timedelta(minutes=2)).isoformat(), "paystack_ref": "R1"}
+    assert lanes.compute([r], now)["evos"]["state"] == "processing"

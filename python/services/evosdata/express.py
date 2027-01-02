@@ -51,6 +51,15 @@ def is_express(network) -> bool:
     return re.sub(r"[\s_\-]+", "", str(network or "").upper()) == "MTNEXPRESS"
 
 
+def is_mashup(network) -> bool:
+    return re.sub(r"[\s_\-]+", "", str(network or "").upper()) in ("MASHUP", "MTNMASHUP")
+
+
+def is_lane(network) -> bool:
+    """Networks that are sent to DataMart through their own path (Express or MashUp), customers only."""
+    return is_express(network) or is_mashup(network)
+
+
 def _m():
     return sys.modules.get("services.evosdata.core") or importlib.import_module("services.evosdata.core")
 
@@ -69,10 +78,21 @@ def capacity_of(bundle) -> str:
 
 def order_ref(order: dict) -> str:
     """Our unique reference for DataMart. Stable per order, so a retry is idempotent."""
-    return f"EXP{order['id']}"
+    return f"{'MSH' if is_mashup(order.get('network')) else 'EXP'}{order['id']}"
+
+
+def purchase_url(order: dict, base: str) -> str:
+    return f"{base}/mashup/purchase" if is_mashup(order.get("network")) else f"{base}/purchase"
+
+
+def combo_cost_of(bundle) -> int:
+    """MashUp bundles are labelled by the package price, e.g. "GH20" -> 20."""
+    return int(float(capacity_of(bundle) or 0))
 
 
 def purchase_payload(order: dict) -> dict:
+    if is_mashup(order.get("network")):
+        return {"phoneNumber": order["phone_number"], "comboCost": combo_cost_of(order["bundle"]), "ref": order_ref(order)}
     return {"phoneNumber": order["phone_number"], "network": DATAMART_NETWORK,
             "capacity": capacity_of(order["bundle"]), "gateway": "wallet",
             "express": True, "ref": order_ref(order)}
@@ -170,12 +190,13 @@ def interpret(resp_json: dict) -> dict:
     """-> {"ok": bool, "ref", "order_id", "code", "retry": bool}.  DUPLICATE_REFERENCE = already placed by us."""
     d = resp_json.get("data") or {}
     code = str(resp_json.get("code") or d.get("code") or resp_json.get("error") or "").upper()
-    if resp_json.get("status") == "success" and d.get("orderReference"):
-        return {"ok": True, "ref": d.get("orderReference"), "order_id": d.get("orderId"), "code": None, "retry": False}
+    got = d.get("orderReference") or d.get("reference")
+    if resp_json.get("status") == "success" and got:
+        return {"ok": True, "ref": got, "order_id": d.get("orderId"), "code": None, "retry": False}
     if "DUPLICATE_REFERENCE" in code:
-        return {"ok": True, "ref": d.get("orderReference"), "order_id": d.get("orderId"), "code": code, "retry": False, "duplicate": True}
+        return {"ok": True, "ref": d.get("orderReference") or d.get("reference"), "order_id": d.get("orderId"), "code": code, "retry": False, "duplicate": True}
     return {"ok": False, "ref": None, "order_id": None, "code": code or "REJECTED",
-            "retry": code in ("EXPRESS_CHECK_FAILED",) or not code}
+            "retry": code in ("EXPRESS_CHECK_FAILED",) or not code}  # MASHUP_UNAVAILABLE / MASHUP_NOT_ENABLED: not charged, give up + refund
 
 
 def refund_paystack(reference: str) -> bool:
@@ -193,3 +214,74 @@ def refund_paystack(reference: str) -> bool:
     except Exception as exc:
         logger.error("express: paystack refund error for %s (%s)", ref, exc)
         return False
+
+
+# ------------------------------------------------------------------ MashUp (own lane, own network "MASHUP")
+
+MASHUP_NETWORK = "MASHUP"
+MASHUP_MARKUP_GHS = _float_env("MASHUP_MARKUP_GHS", 1.00)
+_mash = {"at": 0.0, "data": None}
+
+
+def fetch_mashup(force: bool = False) -> Optional[dict]:
+    """{"open": bool, "packages": [{cost, price, title, mb, capacity, onnetMins, offnetMins, sms, validityDays}]} or None.
+    DataMart says not to poll this in a loop, so it is cached for 5 minutes."""
+    now = time.monotonic()
+    with _lock:
+        if not force and _mash["data"] is not None and now - _mash["at"] < PRICES_TTL:
+            return _mash["data"]
+    try:
+        r = requests.get(f"{_base()}/mashup/packages", headers=_headers(), timeout=10)
+        body = r.json()
+        d = body.get("data") or {}
+        if r.status_code >= 400 or body.get("status") != "success":
+            out = {"open": False, "packages": [], "reason": str(body.get("code") or body.get("message") or r.status_code)[:80]}
+        else:
+            pk = []
+            for p in d.get("packages") or []:
+                cost = int(float(p.get("comboCost") or 0))
+                if cost <= 0 or p.get("price") is None:
+                    continue
+                pk.append({"cost": cost, "price": float(p["price"]), "title": p.get("title"), "mb": p.get("mb"),
+                           "capacity": p.get("capacity"), "onnetMins": p.get("onnetMins"), "offnetMins": p.get("offnetMins"),
+                           "sms": p.get("sms"), "validityDays": p.get("validityDays")})
+            out = {"open": bool(d.get("open")), "packages": pk}
+    except Exception as exc:
+        logger.warning("mashup: catalogue unavailable (%s)", exc)
+        with _lock:
+            return _mash["data"]
+    with _lock:
+        _mash.update(at=now, data=out)
+    return out
+
+
+def mashup_label(cost) -> str:
+    return f"GH{int(cost)}"
+
+
+def sync_mashup_rows(db) -> int:
+    """MASHUP rows in `prices` = DataMart's package price + markup, only while the lane is open."""
+    info = fetch_mashup(force=True)
+    if info is None:
+        return 0
+    want = {mashup_label(p["cost"]): round(p["price"] + MASHUP_MARKUP_GHS, 2) for p in info["packages"]} if info["open"] else {}
+    have = db.table("prices").select("*").eq("network", MASHUP_NETWORK).execute().data or []
+    by = {r.get("bundle"): r for r in have}
+    n = 0
+    for b, price in want.items():
+        row = by.get(b)
+        if row is None:
+            db.table("prices").insert({"network": MASHUP_NETWORK, "bundle": b, "price": price}).execute(); n += 1
+        elif abs(float(row.get("price") or 0) - price) > 0.004:
+            db.table("prices").update({"price": price}).eq("network", MASHUP_NETWORK).eq("bundle", b).execute(); n += 1
+    for b in by:
+        if b not in want:
+            db.table("prices").delete().eq("network", MASHUP_NETWORK).eq("bundle", b).execute(); n += 1
+    return n
+
+
+def public_mashup() -> dict:
+    """What the Shop shows: package contents keyed by bundle label, with our selling price."""
+    info = fetch_mashup() or {"open": False, "packages": []}
+    return {"open": info["open"], "packages": [
+        {**p, "bundle": mashup_label(p["cost"]), "sell_price": round(p["price"] + MASHUP_MARKUP_GHS, 2)} for p in info["packages"]]}

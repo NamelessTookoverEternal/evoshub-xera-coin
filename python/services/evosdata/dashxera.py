@@ -1621,9 +1621,9 @@ def _dispatch(order: dict, provider: str) -> dict:
             api_key = _from_main("DATAMART_API_KEY") or os.getenv("DATAMART_API_KEY", "")
             base = _from_main("DATAMART_BASE", "https://api.datamartgh.shop/api/developer")
             res = datamart_stock.purchase_post(
-                f"{base}/purchase",
+                express.purchase_url(order, base),
                 headers={"X-API-Key": api_key},
-                json=_from_main("dm_purchase_body")(order) if express.is_express(network) else {
+                json=_from_main("dm_purchase_body")(order) if express.is_lane(network) else {
                     "phoneNumber": phone,
                     "network": network_map.get(network.upper(), network),
                     "capacity": extract_capacity(bundle) if extract_capacity else bundle,
@@ -1633,7 +1633,7 @@ def _dispatch(order: dict, provider: str) -> dict:
             )
             payload = res.json()
             data = payload.get("data") or {}
-            if express.is_express(network):
+            if express.is_lane(network):
                 r = express.interpret(payload)
                 if not r["ok"]:
                     return {"ok": False, "error": f"Express: {r['code']}"}

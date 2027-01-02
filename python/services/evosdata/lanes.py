@@ -26,7 +26,7 @@ from fastapi import APIRouter, Request
 
 from utils.rate_limit import limiter
 
-from services.evosdata.express import is_express
+from services.evosdata.express import is_express, is_mashup
 
 logger = logging.getLogger("lanes")
 router = APIRouter(tags=["lanes"])
@@ -198,9 +198,11 @@ def get_lanes(request: Request):
     try:
         rows = _db().table("orders").select("*").order("created_at", desc=True).limit(FETCH_SIZE * 2).execute().data or []
         fast = [r for r in rows if is_express(r.get("network"))]
-        rows = [r for r in rows if not is_express(r.get("network"))][:FETCH_SIZE]
+        mash = [r for r in rows if is_mashup(r.get("network"))]
+        rows = [r for r in rows if not (is_express(r.get("network")) or is_mashup(r.get("network")))][:FETCH_SIZE]
         _alert_delayed(rows, now)
         out = compute(rows, now)
+        out["mashup"] = compute(mash, now)["evos"]          # the Mashup lane: MashUp orders only
         out["express"] = compute(fast, now)["evos"]        # the Evos lane: MTN Express orders only, one card
     except Exception as exc:                       # the strip is cosmetic: never an error page
         logger.warning("lanes: unavailable (%s)", exc)

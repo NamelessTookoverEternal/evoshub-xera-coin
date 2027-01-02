@@ -238,6 +238,27 @@ export default function Shop({ setPage } = {}) {
   const OUT_OF_STOCK = [];
   const isOutOfStock = (name) => OUT_OF_STOCK.includes(name);
 
+  // MashUp: what each package contains (data, minutes, SMS, validity), from our backend.
+  const [mashInfo, setMashInfo] = useState({});
+  useEffect(() => {
+    if (network !== "MASHUP") return;
+    API.get("/mashup/packages").then((r) => {
+      const m = {};
+      (r.data?.packages || []).forEach((p) => { m[p.bundle] = p; });
+      setMashInfo(m);
+    }).catch(() => {});
+  }, [network]);
+  const mashText = (p) => {
+    if (!p) return "";
+    const bits = [];
+    if (p.mb) bits.push(p.mb >= 1024 ? `${(p.mb / 1024).toFixed(p.mb % 1024 ? 1 : 0)}GB` : `${p.mb}MB`);
+    if (p.onnetMins) bits.push(`${p.onnetMins} min MTN`);
+    if (p.offnetMins) bits.push(`${p.offnetMins} min other`);
+    if (p.sms) bits.push(`${p.sms} SMS`);
+    if (p.validityDays) bits.push(`${p.validityDays} days`);
+    return bits.join(" · ");
+  };
+
   const bundles = prices
     .filter((p) => p.network === network)
     .sort((a, b) => Number(a.price) - Number(b.price));
@@ -433,7 +454,13 @@ export default function Shop({ setPage } = {}) {
       border: "rgba(255,193,7,0.4)", desc: "Instant MTN, Evos lane",
       tile: "#1b1b1f", ink: "#FFCC00", mark: "⚡ EXPRESS", logo: null, express: true,
     },
-  ].filter((n) => !n.express || prices.some((p) => p.network === "MTN_EXPRESS"));   // Express only shows while DataMart offers it
+    {
+      name: "MASHUP", label: "MashUp", emoji: "🎁", color: "#FFC107",
+      bg: "linear-gradient(135deg, rgba(255,193,7,0.18), rgba(255,193,7,0.06))",
+      border: "rgba(255,193,7,0.4)", desc: "Data + minutes + SMS",
+      tile: "#7c3aed", ink: "#ffffff", mark: "MASHUP", logo: null, express: true,
+    },
+  ].filter((n) => !n.express || prices.some((p) => p.network === n.name));   // Express / MashUp show only while DataMart offers them
 
   const selectedNetwork = networks.find((n) => n.name === network);
 
@@ -591,7 +618,8 @@ export default function Shop({ setPage } = {}) {
                     }}
                   >
                     <span className="top"><i aria-hidden="true">{selectedNetwork?.logo && <img src={asset(selectedNetwork.logo)} alt="" onError={(e) => { e.currentTarget.style.display = "none"; }} />}</i>{selectedNetwork?.label}</span>
-                    <span className="sh-size">{b.bundle}</span>
+                    <span className="sh-size">{network === "MASHUP" ? `GH₵${String(b.bundle).replace(/\D/g, "")}` : b.bundle}</span>
+                    {network === "MASHUP" && mashInfo[b.bundle] && <span style={{ fontSize: 11, opacity: 0.85, lineHeight: 1.35 }}>{mashText(mashInfo[b.bundle])}</span>}
                     {soldOut ? <span className="sh-out">Out of stock</span> : <span className="sh-price">GH₵ {Number(b.price).toFixed(2)}</span>}
                   </button>
                 );

@@ -118,7 +118,9 @@ export default function LaneStrip({ network }) {
   return (
     <div style={{ margin: "10px 0 12px" }} aria-label="Delivery speed">
       <style>{`@keyframes laneP{50%{opacity:.35}}.lane-dot{animation:laneP 1.8s infinite}.lane-spin{width:11px;height:11px;border:2px solid rgba(255,255,255,.2);border-radius:50%;animation:laneS 1s linear infinite;flex:none}@keyframes laneS{to{transform:rotate(360deg)}}`}</style>
-      {network === "MTN_EXPRESS"
+      {network === "MASHUP"
+        ? <Lane name="MashUp lane" accent="#a78bfa" lane={d.mashup || { state: "idle" }} />
+        : network === "MTN_EXPRESS"
         ? <Lane name="Evos lane · MTN Express" accent="#FFCC00" lane={d.express || { state: "idle" }} />
         : <Lane name="Merged lane" accent="#22c55e" lane={pickMerged(d)} />}
       {d.checked_at && (
