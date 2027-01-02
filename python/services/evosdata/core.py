@@ -50,6 +50,7 @@ from services.evosdata import xera_discount
 from services.evosdata import pricing as pay_pricing
 from services.evosdata.wallet_ops import adjust_agent_wallet as _adjust_agent_wallet, InsufficientWallet
 from services.evosdata import agent_tokens as _agent_tokens
+from services.evosdata import express
 from utils.product_switches import require_on as _require_on
 
 # New purchases are refused while admins have EVOS Data switched off (with enforcement on).
@@ -1319,6 +1320,8 @@ def verify_signature(body: bytes, signature: str, secret: str) -> bool:
 def get_provider(network: str):
     """Single highest-priority active provider — used for first dispatch
     (webhook handlers, agent buy-data, store orders), not for the retry loop."""
+    if express.is_express(network):
+        return "DATAMART"           # MTN Express is sent through DataMart only (express=true), no fallback chain
     try:
         res = supabase.table("provider_routes") \
             .select("provider") \
@@ -1338,6 +1341,8 @@ def get_provider(network: str):
 def get_provider_chain(network: str):
     """Return ALL active providers for a network, ordered by priority asc.
     Used by the retry job so it can escalate through providers in order."""
+    if express.is_express(network):
+        return ["DATAMART"]
     try:
         res = supabase.table("provider_routes") \
             .select("provider") \
@@ -1349,6 +1354,27 @@ def get_provider_chain(network: str):
     except Exception as e:
         logger.error("PROVIDER CHAIN ERROR: %s", str(e))
         return []
+
+
+def dm_purchase_body(order: dict) -> dict:
+    """The DataMart /purchase body for an order: MTN Express adds express=true + our own reference."""
+    if express.is_express(order.get("network")):
+        return express.purchase_payload(order)
+    return {
+        "phoneNumber": order["phone_number"],
+        "network": NETWORK_MAP.get(order["network"]),
+        "capacity": extract_capacity(order["bundle"]),
+        "gateway": "wallet",
+    }
+
+
+def express_give_up(order: dict, reference, code) -> None:
+    """Express could not deliver a PAID order: mark it failed and send the money back.
+    Wallet orders are returned by the database trigger on status=failed; Paystack orders get a Paystack refund."""
+    supabase.table("orders").update({"status": "failed"}).eq("id", order["id"]).execute()
+    refunded = express.refund_paystack(reference or order.get("paystack_ref"))
+    logger.error("EXPRESS: order %s failed (%s); refund %s", order["id"], code,
+                 "requested from Paystack" if refunded else "by wallet trigger / needs a look")
 
 
 def provider_of(order: dict):
@@ -1550,6 +1576,18 @@ def refresh_prices_cache() -> bool:
     except Exception as e:
         logger.error("PRICES CACHE: refresh failed, keeping previous copy (%s)", str(e))
         return False
+
+
+async def express_sync_loop():
+    """Keep the MTN Express rows in `prices` equal to DataMart's Express price + markup."""
+    while True:
+        try:
+            changed = await asyncio.to_thread(express.sync_price_rows, supabase)
+            if changed:
+                await asyncio.to_thread(refresh_prices_cache)
+        except Exception as e:
+            logger.warning("EXPRESS SYNC: %s", e)
+        await asyncio.sleep(600)
 
 
 async def prices_cache_loop():
@@ -2413,6 +2451,25 @@ def _number_served_before(phone: str, network: str = "MTN") -> bool:
         return False
 
 
+class ExpressCheckRequest(BaseModel):
+    phoneNumber: str = Field(..., min_length=9, max_length=15)
+    bundle: str = Field(..., min_length=2, max_length=20)
+
+
+@router.post("/express-check")
+@limiter.limit("20/minute")
+def express_check(request: Request, data: ExpressCheckRequest):
+    """Free pre-payment check for MTN Express. Nothing is charged here."""
+    r = express.check_number(data.phoneNumber, data.bundle)
+    if r["eligible"] is True:
+        return {"status": "success", "eligible": True, "message": "This number is ready for MTN Express."}
+    if r["eligible"] is False:
+        return {"status": "success", "eligible": False,
+                "message": "Express isn't ready for this number. Try again in a moment, or pick normal MTN."}
+    return {"status": "success", "eligible": None,
+            "message": "Express check is busy right now. Please try again in a few seconds."}
+
+
 @router.post("/verify-number")
 @limiter.limit("20/minute")
 def verify_number(request: Request, data: VerifyNumberRequest):
@@ -2556,16 +2613,18 @@ async def retry_stuck_orders():
                         dm_response = datamart_stock.purchase_post(
                             f"{DATAMART_BASE}/purchase",
                             headers={"X-API-Key": DATAMART_API_KEY},
-                            json={
-                                "phoneNumber": order["phone_number"],
-                                "network":     NETWORK_MAP.get(order["network"]),
-                                "capacity":    extract_capacity(order["bundle"]),
-                                "gateway":     "wallet"
-                            },
+                            json=dm_purchase_body(order),
                             timeout=REQUEST_TIMEOUT
                         )
                         dm      = dm_response.json()
                         dm_data = dm.get("data", {})
+                        if express.is_express(order["network"]):
+                            res = express.interpret(dm)
+                            if res["ok"]:
+                                dm_data = {"orderReference": res["ref"] or express.order_ref(order), "orderId": res["order_id"]}
+                            elif not res["retry"]:
+                                express_give_up(order, order.get("paystack_ref"), res["code"])
+                                continue
 
                         if dm_data.get("orderReference"):
                             supabase.table("orders").update({
@@ -3075,16 +3134,16 @@ async def retry_stuck_order_payments():
                             dm_response = datamart_stock.purchase_post(
                                 f"{DATAMART_BASE}/purchase",
                                 headers={"X-API-Key": DATAMART_API_KEY},
-                                json={
-                                    "phoneNumber": fresh_order["phone_number"],
-                                    "network":     NETWORK_MAP.get(fresh_order["network"]),
-                                    "capacity":    extract_capacity(fresh_order["bundle"]),
-                                    "gateway":     "wallet"
-                                },
+                                json=dm_purchase_body(fresh_order),
                                 timeout=REQUEST_TIMEOUT
                             )
                             dm      = dm_response.json()
                             dm_data = dm.get("data", {})
+                            if express.is_express(fresh_order["network"]):
+                                res = express.interpret(dm)
+                                if not res["ok"]:
+                                    raise Exception(f"Express rejected: {res['code']}")
+                                dm_data = {"orderReference": res["ref"] or express.order_ref(fresh_order), "orderId": res["order_id"]}
                             supabase.table("orders").update({
                                 "status":            "processing",
                                 "datamart_ref":      dm_data.get("orderReference"),
@@ -3430,6 +3489,7 @@ async def startup_event():
     asyncio.create_task(retry_stuck_paystack_withdrawals())
     asyncio.create_task(datamart_stock.poller_loop())
     asyncio.create_task(prices_cache_loop())
+    asyncio.create_task(express_sync_loop())
 
 
 # =========================
@@ -3675,6 +3735,11 @@ def create_order(request: Request, data: CreateOrderRequest):
         data.user_id = resolve_order_identity(request, data.user_id)
         if not datamart_stock.bundle_in_stock(data.network, data.bundle):
             raise HTTPException(400, datamart_stock.OUT_OF_STOCK_MESSAGE)
+
+        if express.is_express(data.network):
+            # Customers only, and only for a number DataMart's free check has approved (or couldn't check right now).
+            if express.check_number(data.phone, data.bundle)["eligible"] is False:
+                raise HTTPException(400, "Express isn't ready for this number. Try again in a moment, or pick normal MTN.")
 
         if data.pay_with == "wallet":
             # Paid from the customer's wallet: no Paystack step (see customer_wallet.py).
@@ -3941,16 +4006,17 @@ def dispatch_paid_order(order: dict, reference: str) -> dict:
             dm_response = datamart_stock.purchase_post(
                 f"{DATAMART_BASE}/purchase",
                 headers={"X-API-Key": DATAMART_API_KEY},
-                json={
-                    "phoneNumber": order["phone_number"],
-                    "network": NETWORK_MAP.get(order["network"]),
-                    "capacity": extract_capacity(order["bundle"]),
-                    "gateway": "wallet"
-                },
+                json=dm_purchase_body(order),
                 timeout=REQUEST_TIMEOUT
             )
             dm = dm_response.json()
             dm_data = dm.get("data", {})
+            if express.is_express(order["network"]):
+                res = express.interpret(dm)
+                if not res["ok"]:
+                    express_give_up(order, reference, res["code"])
+                    return {"status": "purchase failed"}
+                dm_data = {"orderReference": res["ref"] or express.order_ref(order), "orderId": res["order_id"]}
             supabase.table("orders").update({
                 "status": "processing",
                 "datamart_ref": dm_data.get("orderReference"),
@@ -4038,6 +4104,9 @@ def dispatch_paid_order(order: dict, reference: str) -> dict:
         print(f"PURCHASE ERROR: {str(e)}")
         if hold_if_unknown(supabase, order["id"], provider, e):
             return {"status": "success"}
+        if express.is_express(order.get("network")):
+            express_give_up(order, reference, str(e)[:80])
+            return {"status": "purchase failed"}
         supabase.table("orders").update({"status": "failed"}).eq("paystack_ref", reference).execute()
         return {"status": "purchase failed"}
 
@@ -4205,8 +4274,19 @@ async def datamart_webhook(request: Request):
         )
 
         if order_ref:
+            express_prior = None
+            if final_status == "failed" and str(order_ref).startswith("EXP"):
+                try:
+                    express_prior = (supabase.table("orders").select("id, network, status, paystack_ref")
+                                     .eq("datamart_ref", order_ref).limit(1).execute().data or [None])[0]
+                except Exception:
+                    express_prior = None
             supabase.table("orders").update({"status": final_status}).eq("datamart_ref", order_ref).execute()
             logger.info("DATAMART WEBHOOK: updated by datamart_ref=%s → %s", order_ref, final_status)
+            # An Express order DataMart could not deliver: return the customer's Paystack payment (once).
+            if express_prior and express.is_express(express_prior.get("network")) \
+                    and str(express_prior.get("status") or "").lower() != "failed":
+                await asyncio.to_thread(express.refund_paystack, express_prior.get("paystack_ref"))
         elif order_id:
             supabase.table("orders").update({"status": final_status}).eq("datamart_order_id", str(order_id)).execute()
             logger.info("DATAMART WEBHOOK: updated by order_id=%s → %s", order_id, final_status)

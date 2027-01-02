@@ -101,3 +101,21 @@ body.xl-lock{overflow:hidden}
 .xl-sign-row b{text-align:right;word-break:break-word}
 .xl-sign-name{font-family:'Brush Script MT','Segoe Script',cursive;font-size:1.15rem;font-weight:600}
 .xl-sign-note{margin:10px 0 0;font-size:.85rem;opacity:.8;line-height:1.45}
+
+/* Smaller welcome notice with a close button (hides for 7 days, or 30 when ticked). */
+.xl-compact{max-width:400px;padding:18px 16px calc(14px + env(safe-area-inset-bottom))}
+.xl-compact .xl-title{font-size:1.02rem;padding-right:30px;margin-bottom:6px}
+.xl-compact .xl-lead{text-align:left;font-size:.8rem;line-height:1.4;margin:0 0 10px}
+.xl-compact .xl-points{gap:6px;margin-bottom:10px}
+.xl-compact .xl-point{gap:9px;padding:8px 10px;border-radius:11px}
+.xl-compact .xl-point-ico{width:26px;height:26px;font-size:14px;border-radius:8px}
+.xl-compact .xl-point b{font-size:.8rem}
+.xl-compact .xl-point p{margin:2px 0 0;font-size:.72rem;line-height:1.35;color:#aeb9d3}
+.xl-compact .xl-chip{margin:0 0 8px;font-size:.72rem}
+.xl-compact .xl-btn{padding:10px 14px;font-size:.88rem}
+.xl-x{position:absolute;top:8px;right:8px;width:30px;height:30px;border-radius:50%;border:1px solid rgba(255,255,255,.14);
+    background:rgba(255,255,255,.07);color:#dbe3f2;font-size:14px;line-height:1;cursor:pointer}
+.xl-x:hover{background:rgba(255,255,255,.14)}
+.xl-hide{display:flex;gap:8px;align-items:center;margin:0 0 10px;font-size:.76rem;color:#aeb9d3;cursor:pointer}
+.xl-hide input{width:16px;height:16px;accent-color:#3E8BFF}
+@media (max-width:480px){.xl-compact{padding:16px 13px calc(12px + env(safe-area-inset-bottom))}}

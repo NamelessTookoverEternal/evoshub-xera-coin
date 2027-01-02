@@ -48,6 +48,7 @@ import requests
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import BaseModel, Field
 
+from services.evosdata import express
 from services.evosdata.admin_auth import AdminTokenInvalid, require_active_admin
 
 from services.evosdata import datamart_stock
@@ -1622,7 +1623,7 @@ def _dispatch(order: dict, provider: str) -> dict:
             res = datamart_stock.purchase_post(
                 f"{base}/purchase",
                 headers={"X-API-Key": api_key},
-                json={
+                json=_from_main("dm_purchase_body")(order) if express.is_express(network) else {
                     "phoneNumber": phone,
                     "network": network_map.get(network.upper(), network),
                     "capacity": extract_capacity(bundle) if extract_capacity else bundle,
@@ -1632,6 +1633,11 @@ def _dispatch(order: dict, provider: str) -> dict:
             )
             payload = res.json()
             data = payload.get("data") or {}
+            if express.is_express(network):
+                r = express.interpret(payload)
+                if not r["ok"]:
+                    return {"ok": False, "error": f"Express: {r['code']}"}
+                return {"ok": True, "ref": r["ref"] or express.order_ref(order), "order_id": r["order_id"]}
             if not data.get("orderReference"):
                 return {"ok": False, "error": payload.get("message") or json.dumps(payload)[:400]}
             return {"ok": True, "ref": data.get("orderReference"), "order_id": data.get("orderId")}

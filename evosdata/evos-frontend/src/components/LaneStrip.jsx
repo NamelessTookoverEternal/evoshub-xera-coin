@@ -26,17 +26,43 @@ const stamp = (iso) => {
 
 const COLORS = { slow: "#f59e0b", delayed: "#ef4444", idle: "#64748b" };
 
+// The short line under each lane, chosen by minutes. Delivered orders are judged on how long they took,
+// orders still processing on how long they have waited. Display only: the numbers come from the server.
+const doneWord = (m) => m <= 5 ? "Blazing fast" : m <= 10 ? "Fast" : m <= 30 ? "Delivered steadily"
+  : m <= 60 ? "Delivered" : m <= 120 ? "A bit slow" : "Delivered after validation";
+const waitWord = (m) => m < 10 ? "" : m < 30 ? "Delivering steadily" : m < 60 ? "Delivery ongoing"
+  : m < 120 ? "Delivery is a bit slow" : m < 240 ? "A little validation" : "Validation ongoing";
+function describe(lane) {
+  const st = lane.state;
+  if (st === "idle" || lane.seconds == null) return { word: "", tone: "" };
+  const m = lane.seconds / 60;
+  const pending = st === "processing" || st === "delayed";
+  const word = pending ? waitWord(m) : doneWord(m);
+  const tone = pending ? (m >= 240 ? "delayed" : m >= 60 ? "slow" : "") : (m > 60 ? "slow" : "");
+  return { word, tone };
+}
+
+// One card: the order still processing (newest first), otherwise the most recent delivered one. Display only.
+function pickMerged(d) {
+  const all = [d.evos, d.standard].filter((l) => l && l.state && l.state !== "idle" && l.ref);
+  if (!all.length) return { state: "idle" };
+  const pend = all.filter((l) => l.state === "processing" || l.state === "delayed");
+  const t = (x) => new Date(x || 0).getTime();
+  if (pend.length) return pend.sort((a, b) => t(b.placed_at) - t(a.placed_at))[0];
+  return all.sort((a, b) => t(b.delivered_at) - t(a.delivered_at))[0];
+}
+
 function Lane({ name, accent, lane }) {
   const st = lane.state;
   const idle = st === "idle";
   const pending = st === "processing" || st === "delayed";
-  const color = COLORS[st] || accent;
-  const label = idle ? "—" : st === "slow" ? `slow · ${fmt(lane.seconds)}` : st === "delayed" ? `delayed · ${fmt(lane.seconds)}`
-    : st === "processing" ? "processing…" : fmt(lane.seconds);
+  const { word, tone } = describe(lane);
+  const color = COLORS[tone] || (idle ? COLORS.idle : accent);
+  const label = idle ? "—" : pending ? "Processing" : fmt(lane.seconds);
   return (
     <div style={{ borderRadius: 12, padding: "6px 10px", background: "rgba(255,255,255,0.04)",
-                  border: `1px solid ${st === "delayed" ? "rgba(239,68,68,0.45)" : "rgba(255,255,255,0.09)"}`, minWidth: 0 }}>
-      <div style={{ display: "flex", alignItems: "center", gap: 6, fontWeight: 700, fontSize: 11.5, color }}>
+                  border: `1px solid ${tone === "delayed" ? "rgba(239,68,68,0.45)" : "rgba(255,255,255,0.09)"}`, minWidth: 0 }}>
+      <div style={{ display: "flex", alignItems: "center", flexWrap: "wrap", columnGap: 6, rowGap: 1, fontWeight: 700, fontSize: 11.5, color }}>
         <span className="lane-dot" style={{ width: 7, height: 7, borderRadius: "50%", background: color,
               boxShadow: `0 0 0 3px ${color}2e`, flex: "none" }} />
         <span style={{ whiteSpace: "nowrap" }}>{name}</span>
@@ -53,8 +79,13 @@ function Lane({ name, accent, lane }) {
           </>
         ) : <><div>Placed …</div><div>Delivered …</div></>}
       </div>
-      {lane.note && (
-        <div style={{ marginTop: 3, fontSize: 10, lineHeight: 1.3, color, whiteSpace: "normal" }}>{lane.note}</div>
+      {pending && (
+        <div style={{ display: "flex", alignItems: "center", gap: 6, marginTop: 5, fontSize: 10.5, opacity: 0.85 }}>
+          <span className="lane-spin" style={{ borderTopColor: color }} />Processing · Checking…
+        </div>
+      )}
+      {word && (
+        <div style={{ marginTop: 3, fontSize: 10.5, fontWeight: 700, lineHeight: 1.3, color, whiteSpace: "normal", overflowWrap: "anywhere" }}>{word}</div>
       )}
     </div>
   );
@@ -64,7 +95,7 @@ const KEY = "evosLanes";
 const EMPTY = { evos: { state: "idle" }, standard: { state: "idle" } };
 const readCache = () => { try { return JSON.parse(localStorage.getItem(KEY)) || EMPTY; } catch { return EMPTY; } };
 
-export default function LaneStrip() {
+export default function LaneStrip({ network }) {
   // Always on screen from the first paint: the last known numbers (saved on this device) show instantly,
   // and fresh ones replace them quietly. Nothing ever sits on a loading state or disappears.
   const [d, setD] = useState(readCache);
@@ -86,11 +117,10 @@ export default function LaneStrip() {
 
   return (
     <div style={{ margin: "10px 0 12px" }} aria-label="Delivery speed">
-      <style>{`@keyframes laneP{50%{opacity:.35}}.lane-dot{animation:laneP 1.8s infinite}`}</style>
-      <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 6 }}>
-        <Lane name="EVOS lane" accent="#22c55e" lane={d.evos || EMPTY.evos} />
-        <Lane name="Standard lane" accent="#60a5fa" lane={d.standard || EMPTY.standard} />
-      </div>
+      <style>{`@keyframes laneP{50%{opacity:.35}}.lane-dot{animation:laneP 1.8s infinite}.lane-spin{width:11px;height:11px;border:2px solid rgba(255,255,255,.2);border-radius:50%;animation:laneS 1s linear infinite;flex:none}@keyframes laneS{to{transform:rotate(360deg)}}`}</style>
+      {network === "MTN_EXPRESS"
+        ? <Lane name="Evos lane · MTN Express" accent="#FFCC00" lane={d.express || { state: "idle" }} />
+        : <Lane name="Merged lane" accent="#22c55e" lane={pickMerged(d)} />}
       {d.checked_at && (
         <div style={{ display: "flex", justifyContent: "space-between", gap: 8, marginTop: 5, fontSize: 10.5, opacity: 0.65, lineHeight: 1.4 }}>
           <span>Last checked {stamp(d.checked_at)}</span>
