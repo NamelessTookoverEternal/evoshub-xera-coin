@@ -103,6 +103,10 @@ def purchase_payload(order: dict) -> dict:
 
 # ------------------------------------------------------------------ prices
 
+def _why(body: dict) -> str:
+    """DataMart's own short reason for refusing, for the logs."""
+    return str(body.get("code") or body.get("message") or body.get("status") or "")[:80]
+
 def sell_price(cost: float) -> float:
     return round(float(cost) + MARKUP_GHS, 2)
 
@@ -114,9 +118,19 @@ def fetch_cost_prices(force: bool = False) -> Optional[dict]:
         if not force and _prices["data"] is not None and now - _prices["at"] < PRICES_TTL:
             return _prices["data"]
     try:
-        r = requests.get(f"{_base()}/express-prices", headers=_headers(), timeout=10).json()
-        d = r.get("data") or {}
-        out = {"enabled": bool(d.get("enabled")), "prices": {str(k): float(v) for k, v in (d.get("prices") or {}).items()}}
+        r = requests.get(f"{_base()}/express-prices", headers=_headers(), timeout=10)
+        body = r.json()
+        d = body.get("data") or {}
+        if r.status_code in (401, 403):             # our account or key may not use Express: sell none
+            out = {"enabled": False, "prices": {}}
+            logger.warning("express: DataMart refused the price list (%s %s)", r.status_code, _why(body))
+        elif r.status_code >= 400 or body.get("status") != "success":
+            raise ValueError(f"{r.status_code} {_why(body)}")      # a passing fault: keep the rows we have
+        else:
+            out = {"enabled": bool(d.get("enabled")), "prices": {str(k): float(v) for k, v in (d.get("prices") or {}).items()}}
+            if not out["enabled"] or not out["prices"]:
+                logger.warning("express: DataMart says Express is not available (enabled=%s, sizes=%d)",
+                               out["enabled"], len(out["prices"]))
     except Exception as exc:
         logger.warning("express: prices unavailable (%s)", exc)
         with _lock:
@@ -245,19 +259,22 @@ def fetch_mashup(force: bool = False) -> Optional[dict]:
     try:
         r = requests.get(f"{_base()}/mashup/packages", headers=_headers(), timeout=10)
         body = r.json()
-        d = body.get("data") or {}
         if r.status_code >= 400 or body.get("status") != "success":
-            out = {"open": False, "packages": [], "reason": str(body.get("code") or body.get("message") or r.status_code)[:80]}
+            out = {"open": False, "packages": [], "reason": _why(body) or str(r.status_code)}
+            logger.warning("mashup: DataMart refused the catalogue (%s %s)", r.status_code, out["reason"])
         else:
+            # `open` sits beside `data`, and `data` is the list of packages
             pk = []
-            for p in d.get("packages") or []:
+            for p in body.get("data") or []:
                 cost = int(float(p.get("comboCost") or 0))
                 if cost <= 0 or p.get("price") is None:
                     continue
                 pk.append({"cost": cost, "price": float(p["price"]), "title": p.get("title"), "mb": p.get("mb"),
                            "capacity": p.get("capacity"), "onnetMins": p.get("onnetMins"), "offnetMins": p.get("offnetMins"),
                            "sms": p.get("sms"), "validityDays": p.get("validityDays")})
-            out = {"open": bool(d.get("open")), "packages": pk}
+            out = {"open": bool(body.get("open")), "packages": pk}
+            if not out["open"] or not pk:
+                logger.warning("mashup: not on sale at DataMart (open=%s, packages=%d)", out["open"], len(pk))
     except Exception as exc:
         logger.warning("mashup: catalogue unavailable (%s)", exc)
         with _lock:

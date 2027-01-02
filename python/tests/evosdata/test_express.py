@@ -66,8 +66,8 @@ def test_payload_is_express_with_our_ref():
 def test_sync_prices_adds_updates_removes():
     db = DB([{"network": "MTN_EXPRESS", "bundle": "1GB", "price": 1.0}, {"network": "MTN_EXPRESS", "bundle": "9GB", "price": 9.0}],
             prices=[{"network": "MTN", "bundle": "1GB", "price": 5.0}])
-    body = {"data": {"enabled": True, "prices": {"1": 5.5, "5": 27.5}}}
-    with mock.patch.object(express.requests, "get", return_value=mock.Mock(json=lambda: body)):
+    body = {"status": "success", "data": {"enabled": True, "prices": {"1": 5.5, "5": 27.5}}}
+    with mock.patch.object(express.requests, "get", return_value=mock.Mock(status_code=200, json=lambda: body)):
         express.sync_price_rows(db)
     ex = {r["bundle"]: r["price"] for r in db.rows if r["network"] == "MTN_EXPRESS"}
     assert ex == {"1GB": express.sell_price(5.5), "5GB": express.sell_price(27.5)}
@@ -76,7 +76,7 @@ def test_sync_prices_adds_updates_removes():
 
 def test_sync_disabled_removes_all():
     db = DB([{"network": "MTN_EXPRESS", "bundle": "1GB", "price": 1.0}])
-    with mock.patch.object(express.requests, "get", return_value=mock.Mock(json=lambda: {"data": {"enabled": False, "prices": {"1": 5}}})):
+    with mock.patch.object(express.requests, "get", return_value=mock.Mock(status_code=200, json=lambda: {"status": "success", "data": {"enabled": False, "prices": {"1": 5}}})):
         express.sync_price_rows(db)
     assert db.rows == []
 
@@ -142,9 +142,9 @@ def test_mashup_interpret_uses_reference():
 
 
 def _pk(open_=True):
-    return {"status": "success", "data": {"open": open_, "packages": [
+    return {"status": "success", "open": open_, "currency": "GHS", "data": [
         {"comboCost": 10, "price": 9.5, "title": "A", "mb": 500, "onnetMins": 5, "offnetMins": 1, "sms": 10, "validityDays": 7},
-        {"comboCost": 50, "price": 47, "title": "B", "mb": 2000, "validityDays": 30}]}}
+        {"comboCost": 50, "price": 47, "title": "B", "mb": 2000, "validityDays": 30}]}
 
 
 def test_mashup_sync_and_catalogue():
@@ -182,3 +182,12 @@ def test_price_reads_use_the_right_table():
     assert not any("cost" in r or "details" in r for r in rows)     # wholesale cost never leaves
     got = {(r["network"], r["price"]) for r in rows}
     assert got == {("MTN", 5), ("MASHUP", 10)}          # a stale lane row in `prices` is ignored
+
+
+def test_passing_express_fault_keeps_the_rows():
+    express._prices.update(at=0.0, data=None)
+    db = DB([{"network": "MTN_EXPRESS", "bundle": "1GB", "price": 7.0}])
+    busy = mock.Mock(status_code=502, json=lambda: {"status": "error", "message": "busy"})
+    with mock.patch.object(express.requests, "get", return_value=busy):
+        express.sync_price_rows(db)
+    assert [r["price"] for r in db.rows] == [7.0]
