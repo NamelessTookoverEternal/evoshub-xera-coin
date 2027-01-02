@@ -52,6 +52,7 @@ class DB:
 
 
 def world():
+    hc.drop_cache()
     return DB({
         "users": [
             {"id": 1, "username": "rebirth", "referral_code": "rebirth_1", "referred_by": None},
@@ -159,3 +160,26 @@ def test_nudge_rules():
     assert e.value.status == 409
     hc.set_nudges(db, 3, True); hc.nudge(db, 1, 3)
     with pytest.raises(hc.ChatError): hc.nudge(db, 2, 1)                          # a friend cannot nudge the referrer
+
+
+def test_polling_is_cheap_after_the_first_look():
+    """Every poll used to cost about eight database round trips. Repeat polls must hit the cache."""
+    db = world()
+    calls = []
+    real = Q.execute
+    Q.execute = lambda self: (calls.append(self.n), real(self))[1]
+    try:
+        hc.post(db, 2, "friends:1", "hello")
+        hc.messages(db, 2, "friends:1")
+        first = len(calls); calls.clear()
+        hc.messages(db, 2, "friends:1", after=0)
+        assert len(calls) <= 3 and len(calls) < first
+    finally:
+        Q.execute = real
+
+
+def test_pin_change_shows_straight_away_despite_cache():
+    db = world()
+    assert hc.messages(db, 2, "friends:1")["room"]["pinned"] == ""
+    hc.set_pin(db, 1, "friends:1", "Meet at 8")
+    assert hc.messages(db, 2, "friends:1")["room"]["pinned"] == "Meet at 8"

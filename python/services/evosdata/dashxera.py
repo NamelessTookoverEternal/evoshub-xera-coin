@@ -1800,13 +1800,24 @@ def _reprocess_one(order_id: int, payload: ReprocessRequest, actor: str) -> dict
                 return {"order_id": order_id, "outcome": "skipped",
                         "reason": "Fulfilled while this ran"}
 
+        # Claim the order in one step before the money-moving call: only the caller that really flips it from its
+        # current status to 'processing' may send. A second click, another worker or the retry job finds it gone.
+        claim_from = "paid" if str(previous_status or "").lower() in STATUS_AWAITING + STATUS_FAILED else previous_status
+        count_was = order.get("reprocess_count")
+        cq = db.table("orders").update({"status": "processing", "reprocess_count": int(count_was or 0) + 1}) \
+            .eq("id", order_id).eq("status", claim_from).is_("datamart_ref", None)
+        # the reprocess counter is part of the claim, so it also works when the order is already 'processing'
+        claimed = (cq.is_("reprocess_count", None) if count_was is None else cq.eq("reprocess_count", count_was)).execute()
+        if not claimed.data:
+            return {"order_id": order_id, "outcome": "skipped", "reason": "Someone else is already sending this order"}
+
         result = _dispatch(order, provider)
 
         if not result.get("ok"):
             error = result.get("error") or "Provider rejected the order"
             if hold_if_unknown(db, order_id, provider, error):
                 db.table("orders").update({
-                    "reprocess_count": int(order.get("reprocess_count") or 0) + 1,
+                    "reprocess_count": int(count_was or 0) + 1,
                     "reprocessed_at": utc_now().isoformat(),
                 }).eq("id", order_id).execute()
                 reason = (f"No answer from {provider}. It may have the order, so it is now processing and "
@@ -1817,7 +1828,7 @@ def _reprocess_one(order_id: int, payload: ReprocessRequest, actor: str) -> dict
                 return {"order_id": order_id, "outcome": "unconfirmed", "reason": reason, "provider": provider}
             db.table("orders").update({
                 "last_error": error[:500],
-                "reprocess_count": int(order.get("reprocess_count") or 0) + 1,
+                "reprocess_count": int(count_was or 0) + 1,
                 "reprocessed_at": utc_now().isoformat(),
             }).eq("id", order_id).execute()
 
@@ -1838,7 +1849,7 @@ def _reprocess_one(order_id: int, payload: ReprocessRequest, actor: str) -> dict
             "datamart_order_id": str(result.get("order_id")) if result.get("order_id") else None,
             "dispatch_provider": provider,
             "reprocessed_at": utc_now().isoformat(),
-            "reprocess_count": int(order.get("reprocess_count") or 0) + 1,
+            "reprocess_count": int(count_was or 0) + 1,
             "last_error": None,
         }).eq("id", order_id).execute()
 

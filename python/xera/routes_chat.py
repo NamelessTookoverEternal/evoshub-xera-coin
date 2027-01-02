@@ -191,6 +191,7 @@ def admin_freeze(room_id: str, body: Links, authorization: str = Header(default=
     _owner(authorization)
     hc._room(supabase, room_id)
     supabase.table("chat_rooms").update({"frozen": body.allowed}).eq("id", room_id).execute()
+    hc.drop_cache(supabase, ("room", room_id))
     return {"status": "ok"}
 
 

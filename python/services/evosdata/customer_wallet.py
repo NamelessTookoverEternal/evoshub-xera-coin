@@ -399,6 +399,11 @@ def pay_order(request: Request, data) -> dict:
         logger.warning("wallet purchase: could not bump order count for user %s", user_id)
 
     order = (db.table("orders").select("*").eq("paystack_ref", reference).limit(1).execute().data or [{}])[0]
+    try:    # the wallet was debited, so the order is being processed now, never left showing 'paid'
+        db.table("orders").update({"status": "processing"}).eq("paystack_ref", reference) \
+            .eq("status", "paid").is_("datamart_ref", None).execute()
+    except Exception as exc:
+        logger.warning("wallet purchase: could not mark order processing (%s)", exc)
     result = m.dispatch_paid_order(order, reference)
     if result.get("status") != "success":
         # dispatch_paid_order marked the order failed; the database trigger has already returned the money (and XERA).

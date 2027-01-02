@@ -912,5 +912,28 @@ actor = dx.require_dashxera_admin(FakeRequest({"Authorization": f"Bearer {blank_
 check("blank display_name falls back to admin-<id>", actor == "admin-7", actor)
 
 
+# ============================================================================
+section("[24] Reprocess claims the order in one step (no double send)")
+# ============================================================================
+sent = []
+def _rival_claims_first(reference):
+    # another worker flips the order to processing (and bumps the counter) just before we claim it
+    DB["orders"][0]["status"] = "processing"; DB["orders"][0]["reprocess_count"] = 1
+    return {"state": "wallet_debited", "amount": 0.0}
+fresh_order(status="paid")
+_orig_verify, _orig_dispatch = dx._verify_paystack, dx._dispatch
+dx._verify_paystack = _rival_claims_first
+dx._dispatch = lambda order, provider: sent.append(1) or {"ok": True, "ref": "DM-X", "order_id": "1"}
+r = dx._reprocess_one(5, dx.ReprocessRequest(), ADMIN)
+check("loser of the claim does not send", r["outcome"] == "skipped" and not sent, r)
+check("reason says someone else has it", "already sending" in r.get("reason", ""), r)
+fresh_order(status="paid")
+dx._verify_paystack = _orig_verify
+dx._dispatch = lambda order, provider: sent.append(1) or {"ok": True, "ref": "DM-Y", "order_id": "2"}
+r = dx._reprocess_one(5, dx.ReprocessRequest(), ADMIN)
+check("a paid order is claimed then sent once", r["outcome"] == "success" and len(sent) == 1, r)
+check("it ends processing with the reference", DB["orders"][0]["status"] == "processing" and DB["orders"][0]["datamart_ref"] == "DM-Y")
+dx._dispatch = _orig_dispatch
+
 print("\n" + ("ALL PASS" if not FAILS else f"{len(FAILS)} FAILURES:\n  - " + "\n  - ".join(FAILS)))
 sys.exit(1 if FAILS else 0)

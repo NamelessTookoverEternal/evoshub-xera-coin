@@ -59,7 +59,11 @@ function gate() {
 
 async function openRooms() {
     if (!gate()) return;
+    clearInterval(S.timer);                     // switching rooms must not stack up extra pollers
     $('hcForm').hidden = false;
+    // The General room needs no room list to start, so its messages load at the same time as the list.
+    let early = null;
+    if (!S.rooms && S.tab === 'general') { S.roomId = 'general'; S.last = 0; $('hcList').textContent = ''; early = poll(true); }
     if (!S.rooms) {
         let d = null;
         try { d = await apiFetch('/api/hub/chat/rooms'); } catch (e) { /* offline */ }
@@ -76,8 +80,8 @@ async function openRooms() {
     if (!pool.some((r) => r.id === S.roomId)) S.roomId = pool[0].id;
     picker.hidden = pool.length < 2;
     pool.forEach((r) => { const b = el('button', 'hc-chip', r.title); b.type = 'button'; b.setAttribute('aria-pressed', String(r.id === S.roomId)); b.addEventListener('click', () => { S.roomId = r.id; openRooms(); }); picker.append(b); });
-    S.last = 0; $('hcList').textContent = '';
-    await poll(true);
+    if (early && S.roomId === 'general') await early;
+    else { S.last = 0; $('hcList').textContent = ''; await poll(true); }
     S.timer = setInterval(() => { if (!document.hidden) poll(false); }, 4000);
 }
 

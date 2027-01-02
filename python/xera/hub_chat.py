@@ -4,6 +4,7 @@ Rooms: 'general' (everyone) and 'friends:<owner id>' (the referrer plus everyone
 Membership is never stored: it is worked out from users.referred_by and the XERA referral table.
 """
 import re
+import time
 from datetime import datetime, timedelta, timezone
 from typing import List, Optional
 
@@ -11,6 +12,29 @@ MAX_LEN = 500
 GAP_SECONDS = 2
 PAGE = 60
 _LINK = re.compile(r"(https?://|www\.|[a-z0-9-]+\.(com|net|org|xyz|gh|io|me|co|app|link|ly)\b)", re.I)
+
+
+# Small in-memory cache for things that rarely change (who is whose friend, usernames, room settings). Every poll used
+# to cost about eight database round trips; with this it costs two. A cached answer is at most a few seconds old.
+_cache: dict = {}
+
+
+def _cached(db, key, ttl, fn):
+    k = (id(db), key)
+    hit = _cache.get(k)
+    if hit and hit[0] > time.monotonic():
+        return hit[1]
+    val = fn()
+    if len(_cache) > 5000:
+        _cache.clear()
+    _cache[k] = (time.monotonic() + ttl, val)
+    return val
+
+
+def drop_cache(db=None, key=None) -> None:
+    """Forget cached answers (after a change we made ourselves). No arguments forgets everything."""
+    for k in [k for k in _cache if (db is None or k[0] == id(db)) and (key is None or k[1] == key)]:
+        _cache.pop(k, None)
 
 
 class ChatError(Exception):
@@ -36,12 +60,20 @@ def _like(code: str) -> str:
 
 
 def _user(db, uid: int) -> Optional[dict]:
+    return _cached(db, ("user", uid), 60, lambda: _user_now(db, uid))
+
+
+def _user_now(db, uid: int) -> Optional[dict]:
     r = db.table("users").select("id,username,referral_code,referred_by").eq("id", uid).limit(1).execute().data or []
     return r[0] if r else None
 
 
 def owner_of(db, uid: int) -> Optional[int]:
     """The referrer whose friends room this person belongs to, or None."""
+    return _cached(db, ("owner", uid), 60, lambda: _owner_of_now(db, uid))
+
+
+def _owner_of_now(db, uid: int) -> Optional[int]:
     me = _user(db, uid)
     if not me:
         return None
@@ -55,6 +87,10 @@ def owner_of(db, uid: int) -> Optional[int]:
 
 
 def member_count(db, owner_id: int) -> int:
+    return _cached(db, ("members", owner_id), 60, lambda: _member_count_now(db, owner_id))
+
+
+def _member_count_now(db, owner_id: int) -> int:
     owner = _user(db, owner_id)
     ids = set()
     code = str((owner or {}).get("referral_code") or "").strip()
@@ -68,6 +104,10 @@ def member_count(db, owner_id: int) -> int:
 
 
 def _room(db, room_id: str) -> dict:
+    return _cached(db, ("room", room_id), 8, lambda: _room_now(db, room_id))
+
+
+def _room_now(db, room_id: str) -> dict:
     r = db.table("chat_rooms").select("*").eq("id", room_id).limit(1).execute().data or []
     if r:
         return r[0]
@@ -104,6 +144,10 @@ def rooms_for(db, uid: int) -> List[dict]:
 
 
 def is_muted(db, room_id: str, uid: int) -> bool:
+    return _cached(db, ("muted", room_id, uid), 10, lambda: _is_muted_now(db, room_id, uid))
+
+
+def _is_muted_now(db, room_id: str, uid: int) -> bool:
     r = db.table("chat_mutes").select("until").eq("room_id", room_id).eq("user_id", uid).limit(1).execute().data or []
     return bool(r) and str(r[0]["until"]) > now().isoformat()
 
@@ -139,10 +183,13 @@ def messages(db, uid: int, room_id: str, after: int = 0) -> dict:
     rows = (q.gt("id", after).order("id").limit(PAGE).execute().data if after else q.order("id", desc=True).limit(PAGE).execute().data) or []
     rows = sorted(rows, key=lambda r: int(r["id"]))
     ids = sorted({int(r["user_id"]) for r in rows})
-    names = {}
-    if ids:
-        for u in db.table("users").select("id,username").in_("id", ids).execute().data or []:
+    names = {i: _cache[(id(db), ("name", i))][1] for i in ids
+             if (id(db), ("name", i)) in _cache and _cache[(id(db), ("name", i))][0] > time.monotonic()}
+    missing = [i for i in ids if i not in names]
+    if missing:
+        for u in db.table("users").select("id,username").in_("id", missing).execute().data or []:
             names[int(u["id"])] = u.get("username") or "user"
+            _cache[(id(db), ("name", int(u["id"])))] = (time.monotonic() + 600, names[int(u["id"])])
     try:
         from xera import hub_avatar as _av
         avs = _av.versions(db, ids) if ids else {}
@@ -179,12 +226,14 @@ def set_pin(db, uid: int, room_id: str, text: str, is_admin: bool = False) -> st
     moderator(db, uid, room_id, is_admin)
     t = clean(text)[:300]
     db.table("chat_rooms").update({"pinned": t}).eq("id", room_id).execute()
+    drop_cache(db, ("room", room_id))
     return t
 
 
 def set_links(db, uid: int, room_id: str, allowed: bool, is_admin: bool = False) -> None:
     moderator(db, uid, room_id, is_admin)
     db.table("chat_rooms").update({"links_allowed": bool(allowed)}).eq("id", room_id).execute()
+    drop_cache(db, ("room", room_id))
 
 
 def mute(db, uid: int, room_id: str, target: int, hours: int, is_admin: bool = False) -> None:
@@ -192,6 +241,7 @@ def mute(db, uid: int, room_id: str, target: int, hours: int, is_admin: bool = F
     if target == uid:
         raise ChatError(400, "You cannot mute yourself.")
     hours = max(0, min(int(hours), 24 * 30))
+    drop_cache(db, ("muted", room_id, target))
     if hours == 0:
         db.table("chat_mutes").delete().eq("room_id", room_id).eq("user_id", target).execute()
         return
