@@ -96,7 +96,7 @@ def create(db, by: str, f: dict) -> dict:
     row = {"title": title[:80], "prize": str(f.get("prize") or "")[:120], "note": str(f.get("note") or "")[:300],
            "announce_at": ann.isoformat(), "window_start": t["window_start"].isoformat(),
            "window_end": t["window_end"].isoformat(), "orders_needed": need, "drop_at": t["drop_at"].isoformat(),
-           "channel_url": str(f.get("channel_url") or "/hub/chat.html#updates")[:200], "active": True, "created_by": by}
+           "channel_url": str(f.get("channel_url") or "https://whatsapp.com/channel/0029VaTrnsZEgGfFXkIcjt1M")[:200], "active": True, "created_by": by}
     return (db.table("free_data_drops").insert(row).execute().data or [row])[0]
 
 

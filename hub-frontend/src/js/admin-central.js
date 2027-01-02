@@ -325,7 +325,7 @@ async function dropAdmin() {
       <label class="ac-meta">Order window closes<input type="datetime-local" name="window_end" value="${stamp(10)}" required></label>
       <label class="ac-meta">Paid orders needed<input type="number" name="orders_needed" min="1" max="50" value="3"></label>
       <label class="ac-meta">Codes drop at<input type="datetime-local" name="drop_at" value="${stamp(12)}" required></label>
-      <label class="ac-meta">Channel link<input name="channel_url" value="/hub/chat.html#updates"></label>
+      <label class="ac-meta">Channel link<input name="channel_url" value="https://whatsapp.com/channel/0029VaTrnsZEgGfFXkIcjt1M"></label>
       <label class="ac-meta">Extra line (optional)<input name="note" maxlength="300" placeholder="Codes go fast, be quick."></label>
       <button class="ac-btn" type="submit">Publish and announce to everyone</button></form>
     <p class="ac-meta">Publishing replaces any drop that is running. The normal free data claim is not affected.</p>`

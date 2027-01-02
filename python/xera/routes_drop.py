@@ -50,7 +50,7 @@ class DropBody(BaseModel):
     window_end: str
     orders_needed: int = 3
     drop_at: str
-    channel_url: str = Field(default="/hub/chat.html#updates", max_length=200)
+    channel_url: str = Field(default="https://whatsapp.com/channel/0029VaTrnsZEgGfFXkIcjt1M", max_length=200)
 
 
 @admin_router.get("")
