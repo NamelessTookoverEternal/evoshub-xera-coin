@@ -112,8 +112,10 @@ class _Q:
         hit = [r for r in rows if all(f(r) for f in self.f)]
         if self.op == "update":
             if self.t == "gift_codes" and "used_by" in self.p:      # the unique index: one win per person per day
-                if any(r["used_by"] == self.p["used_by"] and r["gift_date"] == hit[0]["gift_date"] for r in rows if r.get("used_by")) if hit else False:
-                    raise RuntimeError("duplicate key gift_codes_one_win_per_day")
+                slot = self.p.get("win_no", 1)
+                if hit and any(r["used_by"] == self.p["used_by"] and r["gift_date"] == hit[0]["gift_date"]
+                               and r.get("win_no", 1) == slot for r in rows if r.get("used_by")):
+                    raise RuntimeError("duplicate key gift_codes_win_slot")
             for r in hit: r.update(self.p)
             return _Res([dict(r) for r in hit])
         return _Res([dict(r) for r in (hit[: self.lim] if self.lim else hit)])
@@ -244,3 +246,35 @@ def test_gift_day_with_no_codes_shows_no_announcement(world):
     assert gd.day_status()["active"] is True
     world.t["gift_codes"].clear()
     assert gd.day_status()["active"] is False      # the public announcement follows this flag
+
+
+def test_owner_can_let_one_person_use_three_codes(world, monkeypatch):
+    world.t["gift_day_config"][0]["codes_per_person"] = 3
+    world.t["gift_codes"].append({"id": 4, "gift_date": "2026-12-26", "code": "DDDDDDD", "status": "open",
+                                  "used_by": None, "used_at": None, "reward_kind": None, "reward_amount": None, "payout": None})
+    monkeypatch.setattr(gd, "pick_reward", lambda *a, **k: {"kind": "CEDI", "amount": 1, "pct": 100})
+    monkeypatch.setattr(gd, "settle_pending", lambda uid: None)
+    monkeypatch.setattr(gd, "budget_info", lambda cfg, d=None: {"mode": "fixed", "pool": 300})
+    _buy(world, 7, 2)
+    assert [_redeem(7, c)["codes_left"] for c in ("AAAAAAA", "BBBBBBB", "CCCCCCC")] == [2, 1, 0]
+    assert sorted(r["win_no"] for r in world.t["gift_codes"][:3]) == [1, 2, 3]
+    with pytest.raises(HTTPException) as e:
+        _redeem(7, "DDDDDDD")
+    assert e.value.status_code == 409 and "3 codes" in e.value.detail
+    assert world.t["gift_codes"][3]["status"] == "open"
+    s = gd.status(None, 7)
+    assert s["codes_left"] == 0 and s["won_today"] and s["codes_per_person"] == 3
+
+
+def test_two_codes_sent_together_take_different_slots(world, monkeypatch):
+    world.t["gift_day_config"][0]["codes_per_person"] = 3
+    _buy(world, 7, 2)
+    _redeem(7, "AAAAAAA")
+    real, calls = gd.wins_today, {"n": 0}
+
+    def stale(uid, d):            # the first two looks happen before the other request's win was saved
+        calls["n"] += 1
+        return [] if calls["n"] <= 2 else real(uid, d)
+    monkeypatch.setattr(gd, "wins_today", stale)
+    assert _redeem(7, "BBBBBBB")["status"] == "won"
+    assert sorted(r["win_no"] for r in world.t["gift_codes"][:2]) == [1, 2]

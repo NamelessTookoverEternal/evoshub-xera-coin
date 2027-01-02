@@ -8,7 +8,8 @@ Rules (as agreed with the owner):
     The bell only shows "Free data" on a gift day that has codes.
   * A customer qualifies with an account and at least `min_purchases` (default 2) PAID data purchases that day
     (card or wallet; free gifts and spin prizes do not count). Day = UTC, which is Ghana time.
-  * One code = one person. One win per person per day (unique index gift_codes_one_win_per_day).
+  * One code = one person. One person may win `codes_per_person` times a day (Owner setting). Each win takes a
+    numbered slot (unique index gift_codes_win_slot), so requests sent together cannot pass the limit.
   * The gift is picked at random when the code is used (the Owner sets the gifts and their chances):
         DATA  1GB      -> the winner picks the phone number and network (a normal order, price 0, source 'gift_day')
         XERA           -> credited to the Hub balance (spendable, never claimable on-chain, like the Spin gift)
@@ -168,6 +169,7 @@ def load_config() -> dict:
     cfg.setdefault("enabled", True)
     cfg.setdefault("default_weekday", 5)
     cfg.setdefault("min_purchases", 2)
+    cfg.setdefault("codes_per_person", 1)       # 1 until the migration has added the setting
     cfg.setdefault("pool", [])
     cfg.setdefault("budget_mode", "fixed")
     cfg.setdefault("profit_pct", 30)
@@ -229,6 +231,22 @@ def count_purchases(user_id: int, d: date) -> int:
             .in_("status", spin._PAID_STATUSES)
             .gte("created_at", start.isoformat()).lt("created_at", end.isoformat()).execute().data or [])
     return sum(1 for r in rows if r.get("source") not in EXCLUDED_SOURCES and float(r.get("price") or 0) > 0)
+
+
+def wins_today(user_id: int, d: date) -> List[dict]:
+    """What this person has already won on this gift day, oldest first."""
+    rows = _db().table("gift_codes").select("*").eq("used_by", user_id).eq("gift_date", d.isoformat()).execute().data or []
+    return sorted(rows, key=lambda r: str(r.get("used_at") or ""))
+
+
+def codes_limit(cfg: dict) -> int:
+    return max(1, int(cfg.get("codes_per_person") or 1))
+
+
+def _used_up_message(limit: int) -> str:
+    if limit == 1:
+        return "You already won a gift today. See you on the next gift day."
+    return f"You already used your {limit} codes today. See you on the next gift day."
 
 
 def _too_many_wrong(user_id: int) -> bool:
@@ -343,7 +361,9 @@ def status(request: Request, user_id: int):
     _main().require_user(request, user_id)
     st = day_status()
     settle_pending(user_id)
-    won = (_db().table("gift_codes").select("*").eq("used_by", user_id).eq("gift_date", st["date"]).limit(1).execute().data or [])
+    won = wins_today(user_id, today())
+    limit = codes_limit(st["cfg"])
+    left = max(0, limit - len(won))
     need = int(st["cfg"].get("min_purchases", 2))
     have = count_purchases(user_id, today()) if st["active"] else 0
     totals = st["totals"]
@@ -353,7 +373,9 @@ def status(request: Request, user_id: int):
         "date": st["date"],
         "purchases": have, "needed": need,
         "qualified": have >= need,
-        "won_today": _won_view(won[0]) if won else None,
+        # set only once no codes are left, so the screens keep offering the code box until then
+        "won_today": _won_view(won[-1]) if won and not left else None,
+        "codes_per_person": limit, "codes_left": left,
         "gifts_finished": bool(st["active"] and totals["open"] == 0),
         "pending_data": _pending_data(user_id),
     }
@@ -381,10 +403,9 @@ def redeem(request: Request, body: RedeemBody):
     if row["status"] == "used":
         raise HTTPException(409, "That code was already used.")
 
-    # One win per person per day.
-    mine = db.table("gift_codes").select("id").eq("used_by", user_id).eq("gift_date", d.isoformat()).limit(1).execute().data
-    if mine:
-        raise HTTPException(409, "You already won a gift today. See you on the next gift day.")
+    limit = codes_limit(st["cfg"])
+    if len(wins_today(user_id, d)) >= limit:
+        raise HTTPException(409, _used_up_message(limit))
 
     need = int(st["cfg"].get("min_purchases", 2))
     have = count_purchases(user_id, d)
@@ -405,22 +426,32 @@ def redeem(request: Request, body: RedeemBody):
         raise HTTPException(409, "Today's gifts are finished. Your code was not used.")
 
     payout = {"DATA": "pick_number"}.get(gift["kind"], "pending")
-    try:
-        # Atomic: only the request whose update changes the row wins the code; the unique index stops a second win.
-        upd = (db.table("gift_codes").update({
-            "status": "used", "used_by": user_id, "used_at": _now().isoformat(),
-            "reward_kind": gift["kind"], "reward_amount": gift["amount"], "payout": payout,
-        }).eq("id", row["id"]).eq("status", "open").execute())
-    except Exception as exc:
-        logger.warning("GIFT DAY: could not save win for user %s: %s", user_id, exc)
-        raise HTTPException(409, "You already won a gift today, or this code was just used.")
+    upd, mine = None, []
+    # A clash on the slot means another request by the same person got it first: look again and take the next one.
+    for _ in range(limit):
+        mine = wins_today(user_id, d)
+        if len(mine) >= limit:
+            raise HTTPException(409, _used_up_message(limit))
+        win = {"status": "used", "used_by": user_id, "used_at": _now().isoformat(),
+               "reward_kind": gift["kind"], "reward_amount": gift["amount"], "payout": payout}
+        if limit > 1:
+            taken = {int(r.get("win_no") or 1) for r in mine}
+            win["win_no"] = next(n for n in range(1, limit + 1) if n not in taken)
+        try:
+            # Atomic: only the request whose update changes the row wins the code.
+            upd = db.table("gift_codes").update(win).eq("id", row["id"]).eq("status", "open").execute()
+            break
+        except Exception as exc:
+            logger.warning("GIFT DAY: could not save win for user %s: %s", user_id, exc)
+    if upd is None:
+        raise HTTPException(409, "Could not save your gift. Try the code again.")
     if not upd.data:
         raise HTTPException(409, "That code was already used.")
 
     won = upd.data[0]
     if gift["kind"] in ("XERA", "CEDI"):
         settle_payout(won)
-    return {"status": "won", **_won_view(won), "code_id": won["id"],
+    return {"status": "won", **_won_view(won), "code_id": won["id"], "codes_left": max(0, limit - len(mine) - 1),
             "needs_number": gift["kind"] == "DATA",
             "networks": spin.available_networks(int(gift["amount"])) if gift["kind"] == "DATA" else None}
 

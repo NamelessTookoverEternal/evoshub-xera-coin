@@ -49,6 +49,7 @@ class ConfigBody(BaseModel):
     enabled: Optional[bool] = None
     default_weekday: Optional[int] = Field(default=None, ge=0, le=6)
     min_purchases: Optional[int] = Field(default=None, ge=1, le=20)
+    codes_per_person: Optional[int] = Field(default=None, ge=1, le=20)
     pool: Optional[list] = None
     budget_cap_cedi: Optional[float] = Field(default=None, ge=0, le=100000)
     data_gift_cost_cedi: Optional[float] = Field(default=None, ge=0, le=1000)
